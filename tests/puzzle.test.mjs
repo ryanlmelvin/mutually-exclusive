@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { MODES, generate, countSolutions, check, attacks, excludedBy, spinOf } from '../docs/puzzle.js';
+import { MODES, LEVELS, generate, countSolutions, check, attacks, excludedBy, spinOf, rate } from '../docs/puzzle.js';
 
 function connected(n, regions, k) {
   const cells = regions.flatMap((g, i) => (g === k ? [i] : []));
@@ -27,6 +27,9 @@ for (const mode of Object.keys(MODES)) {
         for (let k = 0; k < n; k++) assert.ok(connected(n, p.regions, k), `region ${k} connected`);
         assert.equal(countSolutions(p, 3), 1, 'exactly one answer');
         assert.ok(check(p, p.solution).solved, 'stored answer checks out');
+        const r = rate(p);
+        assert.ok(r.solved, 'solvable by deduction alone');
+        assert.equal(r.difficulty, p.difficulty);
       }
     });
   }
@@ -68,4 +71,27 @@ test('spin: one up and one down per row, and opposite spins may share a row', ()
   const ex = excludedBy(p, 0);
   assert.ok(!ex.includes(1), 'opposite spin next door is fine');
   assert.ok(ex.includes(2) && ex.includes(9), 'same spin in row, and the diagonal neighbour');
+});
+
+test('difficulty targets are met where offered', () => {
+  for (const [mode, n] of [['classic', 7], ['knight', 7], ['spin', 8]]) {
+    for (const target of MODES[mode].levels) {
+      assert.equal(generate(mode, n, 11, { target }).difficulty, target, `${mode} ${target}`);
+    }
+  }
+  assert.deepEqual(LEVELS, ['Easy', 'Medium', 'Hard']);
+});
+
+test('pawns: diagonal neighbours clash unless the upper one is a white pawn', () => {
+  const n = 7, at = (r, c) => r * n + c;
+  assert.ok(!attacks('pawns', n, at(0, 0), at(1, 1)), 'white above black: both face away');
+  assert.ok(attacks('pawns', n, at(1, 1), at(2, 2)), 'black above white: they face each other');
+  assert.ok(!attacks('pawns', n, at(1, 1), at(3, 3)));
+});
+
+test('rate refuses a board that needs guessing', () => {
+  // Two regions split the board into stripes: many answers, so no deduction finishes it.
+  const n = 5;
+  const p = { mode: 'rookie', n, regions: Array.from({ length: 25 }, (_, i) => Math.floor(i / 5)) };
+  assert.ok(!rate(p).solved);
 });

@@ -8,31 +8,38 @@
 
 export const MODES = {
   rookie: {
-    name: 'Rookie', piece: 'Rook', sizes: [5, 6], defaultSize: 5,
+    name: 'Rookie', piece: 'Rook', sizes: [5, 6], defaultSize: 5, levels: ['Easy'],
     rules: ['One star in every row, column and region.', 'That\'s it. Stars may touch.'],
   },
   classic: {
-    name: 'Classic', piece: 'King', sizes: [6, 7, 8, 9], defaultSize: 7,
+    name: 'Classic', piece: 'King', sizes: [6, 7, 8, 9], defaultSize: 7, levels: ['Easy', 'Medium', 'Hard'],
     rules: ['One star in every row, column and region.', 'Stars can\'t touch, not even at the corners.'],
   },
   knight: {
-    name: 'Knight Shift', piece: 'Knight', sizes: [6, 7, 8], defaultSize: 7,
+    name: 'Knight Shift', piece: 'Knight', sizes: [6, 7, 8], defaultSize: 7, levels: ['Easy', 'Medium', 'Hard'],
     rules: ['One star in every row, column and region.', 'No two stars a knight\'s move apart (an L: two one way, one across). Touching is fine.'],
   },
   queen: {
-    name: 'Royal Pain', piece: 'Queen', sizes: [8, 9, 10], defaultSize: 8,
+    name: 'Royal Pain', piece: 'Queen', sizes: [8, 9], defaultSize: 8, levels: ['Medium', 'Hard'],
     rules: ['One star in every row, column and region.', 'No two stars on the same diagonal, however far apart.'],
   },
   spin: {
-    name: 'Spin Class', piece: 'Fermion', sizes: [8, 10], defaultSize: 8, spin: true,
+    name: 'Spin Class', piece: 'Fermion', sizes: [8, 10], defaultSize: 8, spin: true, levels: ['Easy', 'Medium', 'Hard'],
     rules: [
       'Squares alternate spin up and spin down.',
       'Every row, column and region gets one up star and one down star.',
       'Two stars with the same spin can\'t touch. Opposite spins can.',
     ],
   },
+  pawns: {
+    name: 'Pawn Shop', piece: 'Pawns', sizes: [6, 7, 8], defaultSize: 7, levels: ['Easy', 'Medium', 'Hard'], ranks: true,
+    rules: [
+      'One star in every row, column and region.',
+      'Pawns attack one square diagonally forward: white (plain rows) up, black (shaded rows) down.',
+    ],
+  },
 };
-export const MODE_ORDER = ['classic', 'knight', 'queen', 'spin', 'rookie'];
+export const MODE_ORDER = ['classic', 'knight', 'queen', 'spin', 'pawns', 'rookie'];
 
 // ---------- RNG (mulberry32), seeded so puzzles are reproducible ----------
 export function rng(seed) {
@@ -59,6 +66,7 @@ function shuffle(arr, rand) {
 }
 
 // ---------- Geometry ----------
+export const pawnOf = (n, cell) => (Math.floor(cell / n) % 2 === 0 ? 'white' : 'black');
 export const spinOf = (n, cell) => ((Math.floor(cell / n) + (cell % n)) % 2 === 0 ? 'up' : 'down');
 
 export function attacks(mode, n, a, b) {
@@ -70,6 +78,12 @@ export function attacks(mode, n, a, b) {
     case 'knight': return (dr === 1 && dc === 2) || (dr === 2 && dc === 1);
     case 'queen': return dr === dc;
     case 'spin': return dr === 1 && dc === 1; // diagonal neighbours always share a spin
+    case 'pawns': {
+      // Even rows hold white pawns (attack up), odd rows black (attack down). Diagonal
+      // neighbours clash unless the upper one is white, since then both face away.
+      if (dr !== 1 || dc !== 1) return false;
+      return Math.min(Math.floor(a / n), Math.floor(b / n)) % 2 === 1;
+    }
     default: return false;
   }
 }
@@ -79,10 +93,11 @@ function buildModel(mode, n, regions) {
   const spin = !!MODES[mode].spin;
   const keyToUnit = new Map();
   const unitCells = [];
+  const unitKeys = [];
   const unitsOf = [];
   const add = (key, cell) => {
     let u = keyToUnit.get(key);
-    if (u === undefined) { u = unitCells.length; keyToUnit.set(key, u); unitCells.push([]); }
+    if (u === undefined) { u = unitCells.length; keyToUnit.set(key, u); unitCells.push([]); unitKeys.push(key); }
     unitCells[u].push(cell);
     return u;
   };
@@ -98,7 +113,7 @@ function buildModel(mode, n, regions) {
     att.push([]);
     for (let b = 0; b < n * n; b++) if (attacks(mode, n, a, b)) att[a].push(b);
   }
-  return { n, cells: n * n, unitCells, unitsOf, att };
+  return { n, cells: n * n, unitCells, unitsOf, att, unitKeys };
 }
 
 // Depth-first search over the most constrained unit. Calls onSolution(stars) and stops
@@ -167,6 +182,150 @@ export function solutions(p, cap = 2) {
   const out = [];
   search(buildModel(p.mode, p.n, p.regions), { cap, onSolution: (s) => out.push(s.sort((a, b) => a - b)) });
   return out;
+}
+
+
+// ---------- Deduction solver ----------
+// Solves the way a person would, and reports the hardest step it needed:
+// 1 last spot: a row, column or region has one square left.
+// 2 shadow: every square left in some unit rules out the same square.
+// 3 squeeze: two units fit inside two others, so those take their stars from them.
+// 4 big squeeze: the same with three or four units.
+// 5 what-if: a star on a square would leave some unit with no room.
+// Boards it can't finish need guessing, and the generator throws them away.
+export const DIFFICULTY = [null, 'Easy', 'Easy', 'Medium', 'Medium', 'Hard'];
+
+function logicModel(p) {
+  const m = buildModel(p.mode, p.n, p.regions);
+  const excl = [];
+  for (let c = 0; c < m.cells; c++) {
+    const set = new Set(m.att[c]);
+    for (const u of m.unitsOf[c]) for (const x of m.unitCells[u]) set.add(x);
+    set.delete(c);
+    excl.push([...set]);
+  }
+  // Families partition the squares of one spin: rows, columns, regions (index into unitsOf).
+  const spinOfUnit = m.unitKeys.map((k) => k.slice(k.indexOf('s')));
+  const kindOfUnit = m.unitKeys.map((k) => ({ r: 0, c: 1, g: 2 })[k[0]]);
+  return { ...m, excl, spinOfUnit, kindOfUnit };
+}
+
+const newState = (L) => ({ alive: new Uint8Array(L.cells).fill(1), done: new Uint8Array(L.unitCells.length), stars: [] });
+const cloneState = (st) => ({ alive: st.alive.slice(), done: st.done.slice(), stars: st.stars.slice() });
+const cands = (L, st, u) => L.unitCells[u].filter((x) => st.alive[x]);
+
+function placeStar(L, st, c) {
+  st.stars.push(c);
+  st.alive[c] = 0;
+  for (const u of L.unitsOf[c]) st.done[u] = 1;
+  for (const x of L.excl[c]) st.alive[x] = 0;
+}
+function broken(L, st) {
+  for (let u = 0; u < L.unitCells.length; u++) if (!st.done[u] && !L.unitCells[u].some((x) => st.alive[x])) return true;
+  return false;
+}
+function stepSingle(L, st) {
+  for (let u = 0; u < L.unitCells.length; u++) {
+    if (st.done[u]) continue;
+    const c = cands(L, st, u);
+    if (c.length === 1) { placeStar(L, st, c[0]); return true; }
+  }
+  return false;
+}
+function stepShadow(L, st) {
+  const hits = new Uint8Array(L.cells);
+  let progress = false;
+  for (let u = 0; u < L.unitCells.length; u++) {
+    if (st.done[u]) continue;
+    const c = cands(L, st, u);
+    if (!c.length) continue;
+    hits.fill(0);
+    for (const a of c) for (const x of L.excl[a]) hits[x]++;
+    for (let x = 0; x < L.cells; x++) {
+      if (hits[x] === c.length && st.alive[x]) { st.alive[x] = 0; progress = true; }
+    }
+    if (progress) return true;
+  }
+  return false;
+}
+function* subsets(list, k, start = 0, acc = []) {
+  if (acc.length === k) { yield acc; return; }
+  for (let i = start; i <= list.length - (k - acc.length); i++) {
+    acc.push(list[i]);
+    yield* subsets(list, k, i + 1, acc);
+    acc.pop();
+  }
+}
+function stepSqueeze(L, st, sizes) {
+  const U = L.unitCells.length;
+  for (const k of sizes) {
+    for (let f = 0; f < 3; f++) {
+      for (let g = 0; g < 3; g++) {
+        if (f === g) continue;
+        const bySpin = new Map();
+        for (let u = 0; u < U; u++) {
+          if (st.done[u] || L.kindOfUnit[u] !== f) continue;
+          const s = L.spinOfUnit[u];
+          if (!bySpin.has(s)) bySpin.set(s, []);
+          bySpin.get(s).push(u);
+        }
+        for (const units of bySpin.values()) {
+          if (units.length <= k) continue;
+          for (const S of subsets(units, k)) {
+            const inS = new Set();
+            const touched = new Set();
+            for (const u of S) for (const x of cands(L, st, u)) { inS.add(x); touched.add(L.unitsOf[x][g]); }
+            if (touched.size !== k) continue;
+            let progress = false;
+            for (const t of touched) {
+              for (const x of L.unitCells[t]) if (st.alive[x] && !inS.has(x)) { st.alive[x] = 0; progress = true; }
+            }
+            if (progress) return true;
+          }
+        }
+      }
+    }
+  }
+  return false;
+}
+function settle(L, st, maxLevel) {
+  for (;;) {
+    if (broken(L, st)) return false;
+    if (st.done.every(Boolean)) return true;
+    if (stepSingle(L, st) || stepShadow(L, st) || (maxLevel >= 3 && stepSqueeze(L, st, [2]))) continue;
+    return true;
+  }
+}
+function stepWhatIf(L, st) {
+  for (let x = 0; x < L.cells; x++) {
+    if (!st.alive[x]) continue;
+    const t = cloneState(st);
+    placeStar(L, t, x);
+    if (!settle(L, t, 3)) { st.alive[x] = 0; return true; }
+  }
+  return false;
+}
+
+export function rate(p, maxLevel = 5) {
+  const L = logicModel(p);
+  const st = newState(L);
+  let level = 0;
+  const steps = {};
+  const tried = [
+    [1, () => stepSingle(L, st)],
+    [2, () => stepShadow(L, st)],
+    [3, () => stepSqueeze(L, st, [2])],
+    [4, () => stepSqueeze(L, st, [3, 4])],
+    [5, () => stepWhatIf(L, st)],
+  ].filter(([lv]) => lv <= maxLevel);
+  for (;;) {
+    if (st.done.every(Boolean)) return { solved: true, level, steps, difficulty: DIFFICULTY[Math.max(1, level)] };
+    if (broken(L, st)) return { solved: false, level, steps };
+    const hit = tried.find(([, fn]) => fn());
+    if (!hit) return { solved: false, level, steps };
+    level = Math.max(level, hit[0]);
+    steps[hit[0]] = (steps[hit[0]] || 0) + 1;
+  }
 }
 
 // ---------- Generator ----------
@@ -262,17 +421,32 @@ function carve(mode, n, regions, stars, rand, maxSteps) {
   return count === 1;
 }
 
-export function generate(mode, n, seed) {
+export const LEVELS = ['Easy', 'Medium', 'Hard'];
+
+// target: 'Easy' | 'Medium' | 'Hard' | undefined. Keeps generating until the rating matches,
+// falling back to the closest board found if the target is rare for this mode and size.
+export function generate(mode, n, seed, { target, maxAttempts = 400 } = {}) {
   const rand = rng(seed);
-  for (let attempt = 0; attempt < 200; attempt++) {
+  const want = LEVELS.indexOf(target);
+  let fallback = null;
+  let fallbackGap = Infinity;
+  for (let attempt = 0; attempt < maxAttempts; attempt++) {
     const stars = plant(mode, n, rand);
     if (!stars) throw new Error(`No ${mode} placement fits a ${n}×${n} board`);
     const regions = grow(mode, n, stars, rand);
     if (!regions) continue;
-    if (carve(mode, n, regions, stars, rand, 60 * n)) {
-      return { mode, n, seed, regions, solution: stars.slice().sort((a, b) => a - b) };
-    }
+    if (!carve(mode, n, regions, stars, rand, 60 * n)) continue;
+    const p = { mode, n, seed, regions, solution: stars.slice().sort((a, b) => a - b) };
+    const r = rate(p);
+    if (!r.solved) continue; // needs guessing
+    p.level = r.level;
+    p.difficulty = r.difficulty;
+    if (want < 0) return p;
+    const gap = Math.abs(LEVELS.indexOf(p.difficulty) - want);
+    if (gap === 0) return p;
+    if (gap < fallbackGap) { fallback = p; fallbackGap = gap; }
   }
+  if (fallback) return fallback;
   throw new Error(`Could not generate a ${mode} ${n}×${n} puzzle`);
 }
 

@@ -1,7 +1,7 @@
-import { MODES, MODE_ORDER, generate, check, excludedBy, hashSeed, spinOf } from './puzzle.js';
+import { MODES, MODE_ORDER, LEVELS, generate, check, excludedBy, hashSeed, spinOf, pawnOf } from './puzzle.js';
 import { setupUpdates } from './sw-register.js';
 
-const RELEASE = '1.0.0';
+const RELEASE = '1.1.0';
 const KEY = `mutually-exclusive:${new URL('./', document.baseURI).pathname}:`;
 const store = {
   get(k) { try { return localStorage.getItem(KEY + k); } catch { return null; } },
@@ -24,42 +24,117 @@ const SVG = {
   down: '<svg class="star" viewBox="0 0 24 24"><path d="M12 22 3 11h5.5V2h7v9H21z"/></svg>',
   cross: '<svg class="cross" viewBox="0 0 10 10"><path d="M1 1l8 8M9 1 1 9"/></svg>',
   dot: '<svg class="dot" viewBox="0 0 10 10"><circle cx="5" cy="5" r="5"/></svg>',
+  white: '<svg class="star pawn white" viewBox="0 0 24 24"><path d="M12 2.8a3.4 3.4 0 0 0-2 6.2L8.6 10.6h6.8L14 9a3.4 3.4 0 0 0-2-6.2zM9.6 12h4.8l1.1 5.8h-7zM6.6 19h10.8v2.4H6.6z"/></svg>',
+  black: '<svg class="star pawn" viewBox="0 0 24 24"><path d="M12 2.8a3.4 3.4 0 0 0-2 6.2L8.6 10.6h6.8L14 9a3.4 3.4 0 0 0-2-6.2zM9.6 12h4.8l1.1 5.8h-7zM6.6 19h10.8v2.4H6.6z"/></svg>',
 };
 
 // ---------- Saved state ----------
-let prefs = { mode: 'classic', sizes: {}, autoCross: false, ...store.json('prefs', {}) };
+let prefs = { mode: 'classic', sizes: {}, levels: {}, autoCross: false, ...store.json('prefs', {}) };
+prefs.levels ||= {};
 if (!MODES[prefs.mode]) prefs.mode = 'classic';
-let stats = store.json('stats', {}); // `${mode}:${n}` -> { solved, best, next }
-let game = null; // { puzzle, index, marks, elapsed, solved, hints }
+let stats = store.json('stats', {}); // `${mode}:${n}:${level}` -> { solved, best, next }
+let game = null; // { puzzle, level, index, marks, elapsed, solved, hints }
 let history = [];
 
 const sizeFor = (mode) => (MODES[mode].sizes.includes(prefs.sizes[mode]) ? prefs.sizes[mode] : MODES[mode].defaultSize);
-const statKey = (mode, n) => `${mode}:${n}`;
+const levelFor = (mode) => (MODES[mode].levels.includes(prefs.levels[mode]) ? prefs.levels[mode] : MODES[mode].levels[0]);
+const statKey = (mode, n, level) => `${mode}:${n}:${level}`;
 const savePrefs = () => store.set('prefs', JSON.stringify(prefs));
 const saveStats = () => store.set('stats', JSON.stringify(stats));
 function saveGame() {
   if (!game) return true;
   syncTimer();
-  return store.set(`game:${statKey(game.puzzle.mode, game.puzzle.n)}`, JSON.stringify(game));
+  return store.set(`game:${statKey(game.puzzle.mode, game.puzzle.n, game.level)}`, JSON.stringify(game));
 }
 
-function freshGame(mode, n) {
-  const s = stats[statKey(mode, n)] ||= { solved: 0, best: 0, next: 1 };
-  const index = s.next++;
+// ---------- Puzzle factory: a module worker, with the main thread as fallback ----------
+let worker = null;
+let requestId = 0;
+const pending = new Map();
+const built = new Map(); // seed key -> Promise<puzzle>
+function getWorker() {
+  if (worker !== null) return worker;
+  try {
+    worker = new Worker('./worker.js', { type: 'module' });
+    worker.addEventListener('message', (e) => {
+      const job = pending.get(e.data.id);
+      if (!job) return;
+      pending.delete(e.data.id);
+      if (e.data.error) job.reject(new Error(e.data.error));
+      else job.resolve(e.data.puzzle);
+    });
+    worker.addEventListener('error', () => {
+      worker = false;
+      for (const job of pending.values()) job.local();
+      pending.clear();
+    });
+  } catch {
+    worker = false;
+  }
+  return worker;
+}
+function buildPuzzle(mode, n, level, index) {
+  const key = `${mode}:${n}:${level}:${index}`;
+  if (built.has(key)) return built.get(key);
+  const seed = hashSeed('v2', mode, n, level, index);
+  const local = () => generate(mode, n, seed, { target: level });
+  const w = getWorker();
+  const job = w
+    ? new Promise((resolve, reject) => {
+      const id = ++requestId;
+      pending.set(id, { resolve, reject, local: () => { try { resolve(local()); } catch (err) { reject(err); } } });
+      w.postMessage({ id, mode, n, seed, target: level });
+    })
+    : new Promise((resolve) => setTimeout(resolve, 0)).then(local);
+  built.set(key, job);
+  job.catch(() => built.delete(key));
+  return job;
+}
+function prefetchNext(mode, n, level) {
+  const s = stats[statKey(mode, n, level)];
+  buildPuzzle(mode, n, level, s?.next || 1).catch(() => {});
+}
+
+async function freshGame(mode, n, level) {
+  const s = stats[statKey(mode, n, level)] ||= { solved: 0, best: 0, next: 1 };
+  const index = s.next;
+  const puzzle = await buildPuzzle(mode, n, level, index);
+  s.next = Math.max(s.next, index + 1);
   saveStats();
-  const puzzle = generate(mode, n, hashSeed('v1', mode, n, index));
-  return { puzzle, index, marks: new Array(n * n).fill(EMPTY), elapsed: 0, solved: false, hints: [] };
+  return { puzzle, level, index, marks: new Array(n * n).fill(EMPTY), elapsed: 0, solved: false, hints: [] };
 }
 
-function openGame(mode, n, { fresh = false } = {}) {
+let opening = 0;
+async function openGame(mode, n, level, { fresh = false } = {}) {
+  stopTimer();
   saveGame();
-  let g = fresh ? null : store.json(`game:${statKey(mode, n)}`, null);
-  if (!g || g.puzzle?.mode !== mode || g.puzzle?.n !== n || g.marks?.length !== n * n || g.solved) g = freshGame(mode, n);
-  game = g;
-  history = [];
+  const token = ++opening;
   prefs.mode = mode;
   prefs.sizes[mode] = n;
+  prefs.levels[mode] = level;
   savePrefs();
+  let g = fresh ? null : store.json(`game:${statKey(mode, n, level)}`, null);
+  if (!g || g.puzzle?.mode !== mode || g.puzzle?.n !== n || g.marks?.length !== n * n || g.solved) {
+    renderChrome({ mode, n, level });
+    const slow = setTimeout(() => {
+      if (token !== opening) return;
+      overlay.innerHTML = '<div class="card"><h2>Shuffling…</h2><p>Making sure there\'s exactly one answer.</p></div>';
+      overlay.hidden = false;
+    }, 150);
+    try {
+      g = await freshGame(mode, n, level);
+    } catch {
+      clearTimeout(slow);
+      if (token !== opening) return;
+      overlay.innerHTML = '<div class="card"><h2>That didn\'t shuffle.</h2><p>Try another size or level.</p></div>';
+      overlay.hidden = false;
+      return;
+    }
+    clearTimeout(slow);
+    if (token !== opening) return;
+  }
+  game = g;
+  history = [];
   saveGame();
   overlay.hidden = true;
   boardEl.classList.remove('won');
@@ -67,6 +142,7 @@ function openGame(mode, n, { fresh = false } = {}) {
   buildBoard();
   paint();
   startTimer();
+  prefetchNext(mode, n, level);
 }
 
 // ---------- Timer ----------
@@ -78,7 +154,7 @@ function syncTimer() {
     runningSince = now;
   }
 }
-function startTimer() { if (game && !game.solved && !document.hidden) runningSince = performance.now(); }
+function startTimer() { if (game && !game.solved && !document.hidden && overlay.hidden) runningSince = performance.now(); }
 function stopTimer() { syncTimer(); runningSince = 0; }
 const fmt = (ms) => {
   const s = Math.floor(ms / 1000);
@@ -98,8 +174,8 @@ document.addEventListener('visibilitychange', () => {
 window.addEventListener('pagehide', saveGame);
 
 // ---------- Chrome: modes, sizes, rule ----------
-function renderChrome() {
-  const { mode, n } = game.puzzle;
+function renderChrome(view = { mode: game.puzzle.mode, n: game.puzzle.n, level: game.level }) {
+  const { mode, n, level } = view;
   const modesEl = $('#modes');
   modesEl.replaceChildren(...MODE_ORDER.map((m) => {
     const b = document.createElement('button');
@@ -107,7 +183,7 @@ function renderChrome() {
     b.className = 'chip';
     b.textContent = MODES[m].name;
     b.setAttribute('aria-pressed', String(m === mode));
-    b.addEventListener('click', () => { if (m !== game.puzzle.mode) openGame(m, sizeFor(m)); });
+    b.addEventListener('click', () => { if (m !== prefs.mode) openGame(m, sizeFor(m), levelFor(m)); });
     return b;
   }));
   modesEl.querySelector('[aria-pressed="true"]')?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
@@ -118,13 +194,24 @@ function renderChrome() {
     b.className = 'chip';
     b.textContent = `${size}×${size}`;
     b.setAttribute('aria-pressed', String(size === n));
-    b.addEventListener('click', () => { if (size !== game.puzzle.n) openGame(mode, size); });
+    b.addEventListener('click', () => { if (size !== n) openGame(mode, size, level); });
+    return b;
+  }));
+  const levelsEl = $('#levels');
+  levelsEl.replaceChildren(...MODES[mode].levels.map((lv) => {
+    const b = document.createElement('button');
+    b.type = 'button';
+    b.className = 'chip';
+    b.textContent = lv;
+    b.setAttribute('aria-pressed', String(lv === level));
+    b.addEventListener('click', () => { if (lv !== level) openGame(mode, n, lv); });
     return b;
   }));
   const info = MODES[mode];
   $('#rule').innerHTML = `<b>${info.piece}.</b> ${info.rules.join(' ')}`;
-  $('#puzzle-id').textContent = `#${game.index}`;
-  timerEl.textContent = fmt(game.elapsed);
+  const current = game && game.puzzle.mode === mode && game.puzzle.n === n && game.level === level;
+  $('#puzzle-id').textContent = current ? `#${game.index}` : '';
+  timerEl.textContent = fmt(current ? game.elapsed : 0);
 }
 
 // ---------- Board ----------
@@ -152,7 +239,7 @@ function buildBoard() {
     if (c > 0 && regions[i - 1] !== regions[i]) walls.push(`inset ${w}px 0 0 ${wall}`);
     if (c < n - 1 && regions[i + 1] !== regions[i]) walls.push(`inset -${w}px 0 0 ${wall}`);
     if (walls.length) el.style.setProperty('--walls', walls.join(', '));
-    if (MODES[mode].spin && spinOf(n, i) === 'down') el.classList.add('down');
+    if ((MODES[mode].spin && spinOf(n, i) === 'down') || (MODES[mode].ranks && pawnOf(n, i) === 'black')) el.classList.add('down');
     cells.push(el);
     frag.append(el);
   }
@@ -173,19 +260,21 @@ function paint(popCell = -1) {
   const dotted = new Set();
   if (prefs.autoCross) for (const s of stars) for (const x of excludedBy(p, s)) dotted.add(x);
   const spin = !!MODES[mode].spin;
+  const ranks = !!MODES[mode].ranks;
+  const glyph = (i) => (spin ? spinOf(n, i) : ranks ? pawnOf(n, i) : 'star');
   for (let i = 0; i < n * n; i++) {
     const el = cells[i];
     const m = game.marks[i];
     const state = m === STAR ? 'star' : m === CROSS ? 'cross' : dotted.has(i) ? 'dot' : 'empty';
     if (el.dataset.state !== state) {
       el.dataset.state = state;
-      el.innerHTML = state === 'star' ? SVG[spin ? spinOf(n, i) : 'star'] : state === 'cross' ? SVG.cross : state === 'dot' ? SVG.dot : '';
+      el.innerHTML = state === 'star' ? SVG[glyph(i)] : state === 'cross' ? SVG.cross : state === 'dot' ? SVG.dot : '';
     }
     el.classList.toggle('bad', result.bad.has(i));
     el.classList.toggle('hinted', m === STAR && game.hints.includes(i));
     el.classList.toggle('pop', i === popCell);
     const r = Math.floor(i / n) + 1, c = (i % n) + 1;
-    const what = state === 'star' ? (spin ? `spin ${spinOf(n, i)} star` : 'star') : state === 'cross' ? 'crossed out' : 'empty';
+    const what = state === 'star' ? (spin ? `spin ${spinOf(n, i)} star` : ranks ? `${pawnOf(n, i)} pawn` : 'star') : state === 'cross' ? 'crossed out' : 'empty';
     el.setAttribute('aria-label', `Row ${r}, column ${c}, ${what}${result.bad.has(i) ? ', conflict' : ''}`);
   }
   // Attack lines make knight and long-diagonal clashes visible.
@@ -210,7 +299,7 @@ function commit(before) {
 }
 
 function cycle(i) {
-  if (game.solved) return;
+  if (!game || game.solved) return;
   const before = game.marks.slice();
   game.marks[i] = (game.marks[i] + 1) % 3;
   if (game.marks[i] !== STAR) game.hints = game.hints.filter((h) => h !== i);
@@ -224,20 +313,36 @@ const cellAt = (x, y) => {
   const el = document.elementFromPoint(x, y)?.closest?.('.cell');
   return el && boardEl.contains(el) ? Number(el.dataset.i) : -1;
 };
+const LONG_PRESS_MS = 420;
+function showPreview(i) {
+  cells[i].classList.add('preview-src');
+  for (const x of excludedBy(game.puzzle, i)) cells[x].classList.add('preview');
+}
+function clearPreview() {
+  for (const el of boardEl.querySelectorAll('.preview, .preview-src')) el.classList.remove('preview', 'preview-src');
+}
 boardEl.addEventListener('pointerdown', (e) => {
-  if (game.solved || (e.pointerType === 'mouse' && e.button !== 0)) return;
+  if (!game || game.solved || drag || (e.pointerType === 'mouse' && e.button !== 0)) return;
   const i = cellAt(e.clientX, e.clientY);
   if (i < 0) return;
   e.preventDefault();
   boardEl.setPointerCapture(e.pointerId);
-  drag = { id: e.pointerId, start: i, last: i, moved: false, paint: null, before: game.marks.slice() };
+  drag = { id: e.pointerId, start: i, last: i, moved: false, paint: null, preview: false, before: game.marks.slice() };
+  // Hold still to see which squares a star here would rule out.
+  drag.timer = setTimeout(() => {
+    if (!drag || drag.moved) return;
+    drag.preview = true;
+    showPreview(i);
+  }, LONG_PRESS_MS);
 });
+boardEl.addEventListener('contextmenu', (e) => e.preventDefault());
 boardEl.addEventListener('pointermove', (e) => {
-  if (!drag || e.pointerId !== drag.id) return;
+  if (!drag || e.pointerId !== drag.id || drag.preview) return;
   const i = cellAt(e.clientX, e.clientY);
   if (i < 0 || i === drag.last) return;
   if (!drag.moved) {
     drag.moved = true;
+    clearTimeout(drag.timer);
     const s = game.marks[drag.start];
     drag.paint = s === EMPTY ? CROSS : s === CROSS ? EMPTY : null;
     apply(drag.start);
@@ -254,6 +359,8 @@ function endDrag(e) {
   if (!drag || e.pointerId !== drag.id) return;
   const d = drag;
   drag = null;
+  clearTimeout(d.timer);
+  if (d.preview) { clearPreview(); return; }
   if (e.type === 'pointercancel') { game.marks = d.before; paint(); return; }
   if (d.moved) { commit(d.before); paint(); } else cycle(d.start);
 }
@@ -285,7 +392,7 @@ document.addEventListener('keydown', (e) => {
 
 // ---------- Actions ----------
 function undo() {
-  if (!history.length || game.solved) return;
+  if (!game || !history.length || game.solved) return;
   game.marks = history.pop();
   game.hints = game.hints.filter((h) => game.marks[h] === STAR);
   saveGame();
@@ -293,7 +400,7 @@ function undo() {
 }
 $('#undo-button').addEventListener('click', undo);
 $('#clear-button').addEventListener('click', () => {
-  if (game.solved) return;
+  if (!game || game.solved) return;
   const before = game.marks.slice();
   game.marks.fill(EMPTY);
   game.hints = [];
@@ -301,7 +408,7 @@ $('#clear-button').addEventListener('click', () => {
   paint();
 });
 $('#hint-button').addEventListener('click', () => {
-  if (game.solved) return;
+  if (!game || game.solved) return;
   const sol = new Set(game.puzzle.solution);
   const before = game.marks.slice();
   // Take back a wrong star first; otherwise place one right star.
@@ -326,7 +433,7 @@ function win() {
   stopTimer();
   game.solved = true;
   const p = game.puzzle;
-  const s = stats[statKey(p.mode, p.n)] ||= { solved: 0, best: 0, next: game.index + 1 };
+  const s = stats[statKey(p.mode, p.n, game.level)] ||= { solved: 0, best: 0, next: game.index + 1 };
   s.solved++;
   const clean = game.hints.length === 0;
   const record = clean && (!s.best || game.elapsed < s.best);
@@ -340,11 +447,11 @@ function win() {
     overlay.innerHTML = `<div class="card" role="dialog" aria-labelledby="win-title">
       <h2 id="win-title">Mutually exclusive.</h2>
       <p class="big">${fmt(game.elapsed)}</p>
-      <p>${line} ${s.solved} solved at ${MODES[p.mode].name} ${p.n}×${p.n}.</p>
+      <p>${line} ${s.solved} solved at ${MODES[p.mode].name} ${p.n}×${p.n}, ${game.level.toLowerCase()}.</p>
       <button type="button" class="chip chip-go" id="next-button">Next puzzle</button>
     </div>`;
     overlay.hidden = false;
-    $('#next-button').addEventListener('click', () => openGame(p.mode, p.n, { fresh: true }));
+    $('#next-button').addEventListener('click', () => openGame(p.mode, p.n, game.level, { fresh: true }));
     $('#next-button').focus();
   }, matchMedia('(prefers-reduced-motion: reduce)').matches ? 0 : 650);
 }
@@ -358,8 +465,10 @@ function renderMenu() {
   const rows = [];
   for (const m of MODE_ORDER) {
     for (const n of MODES[m].sizes) {
-      const s = stats[statKey(m, n)];
-      if (s?.solved) rows.push(`<tr><td>${MODES[m].name} ${n}×${n}</td><td>${s.solved}</td><td>${s.best ? fmt(s.best) : '–'}</td></tr>`);
+      for (const lv of LEVELS) {
+        const s = stats[statKey(m, n, lv)];
+        if (s?.solved) rows.push(`<tr><td>${MODES[m].name} ${n}×${n} ${lv}</td><td>${s.solved}</td><td>${s.best ? fmt(s.best) : '–'}</td></tr>`);
+      }
     }
   }
   $('#stats-table').innerHTML = rows.length ? `<tr><th>Mode</th><th>Solved</th><th>Best</th></tr>${rows.join('')}` : '<tr><td class="fine">Nothing yet. Go place some stars.</td></tr>';
@@ -371,7 +480,8 @@ $('#menu-button').addEventListener('click', () => { renderMenu(); menuDialog.sho
 $('#auto-cross').addEventListener('change', (e) => { prefs.autoCross = e.target.checked; savePrefs(); paint(); });
 $('#skip-button').addEventListener('click', () => {
   menuDialog.close();
-  openGame(game.puzzle.mode, game.puzzle.n, { fresh: true });
+  if (!game) return;
+  openGame(game.puzzle.mode, game.puzzle.n, game.level, { fresh: true });
 });
 for (const b of document.querySelectorAll('[data-theme-choice]')) {
   b.addEventListener('click', () => {
@@ -409,5 +519,5 @@ installButton.addEventListener('click', async () => {
 });
 
 // ---------- Start ----------
-openGame(prefs.mode, sizeFor(prefs.mode));
+openGame(prefs.mode, sizeFor(prefs.mode), levelFor(prefs.mode));
 setupUpdates({ beforeReload: saveGame });
