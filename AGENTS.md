@@ -54,6 +54,11 @@ HOST=192.168.1.42 npm start   # reachable from a phone on the same Wi-Fi
   sets the difficulty; boards it can't finish need guessing and are thrown away. `generate`
   retries until the rating matches the requested level. Seeds come from
   `hashSeed('v2', mode, n, level, index)`, so puzzle #k of a mode, size and level is reproducible.
+- Hints (`nextDeduction` in `puzzle.js`, `findHint` in `app.js`): first fix the player's
+  mistakes (clashing or wrong stars, crosses on answer squares), then point out squares their
+  stars already rule out (unless auto-cross is on), then explain the next deduction with the
+  same finders `rate` uses. Each move carries `text`, `focus` cells (blue outline) and the
+  `place`/`eliminate` targets (green/red). The first tap shows it; "Do it" applies it.
 - `docs/worker.js`: runs `generate` in a module worker; `app.js` falls back to the main thread
   and prefetches the next board while you play.
 - `docs/app.js`: DOM board (one button per cell), tap cycle empty → cross → star, drag to
@@ -70,5 +75,4 @@ changes which board each seed makes; bump the `'v2'` seed salt in `app.js` when 
 
 ## Ideas not built yet
 
-- Hints that explain the next deduction instead of revealing a star.
 - Bishop + King; Rook + King + Knight as a hard tier.

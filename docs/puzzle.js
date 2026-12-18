@@ -210,6 +210,27 @@ function logicModel(p) {
   return { ...m, excl, spinOfUnit, kindOfUnit };
 }
 
+const REGION_NAMES = ['coral', 'yellow', 'green', 'teal', 'blue', 'purple', 'pink', 'tan', 'grey', 'orange'];
+const cap = (t) => t[0].toUpperCase() + t.slice(1);
+const listOf = (items) => (items.length <= 1 ? items.join('') : `${items.slice(0, -1).join(', ')} and ${items[items.length - 1]}`);
+// Several units of one kind: "rows 2 and 3", "the pink and blue regions".
+function groupLabel(L, mode, units) {
+  if (units.length === 1) return unitLabel(L, mode, units[0]);
+  const keys = units.map((u) => L.unitKeys[u]);
+  const idx = keys.map((k) => parseInt(k.slice(1), 10)).sort((a, b) => a - b);
+  const kind = keys[0][0];
+  const base = kind === 'r' ? `rows ${listOf(idx.map((i) => i + 1))}`
+    : kind === 'c' ? `columns ${listOf(idx.map((i) => i + 1))}`
+      : `the ${listOf(idx.map((i) => REGION_NAMES[i % 10]))} regions`;
+  return MODES[mode].spin ? `${base} (spin ${keys[0].endsWith('s0') ? 'up' : 'down'})` : base;
+}
+function unitLabel(L, mode, u) {
+  const key = L.unitKeys[u];
+  const idx = parseInt(key.slice(1), 10);
+  const base = key[0] === 'r' ? `row ${idx + 1}` : key[0] === 'c' ? `column ${idx + 1}` : `the ${REGION_NAMES[idx % 10]} region`;
+  return MODES[mode].spin ? `${base} (spin ${key.endsWith('s0') ? 'up' : 'down'})` : base;
+}
+
 const newState = (L) => ({ alive: new Uint8Array(L.cells).fill(1), done: new Uint8Array(L.unitCells.length), stars: [] });
 const cloneState = (st) => ({ alive: st.alive.slice(), done: st.done.slice(), stars: st.stars.slice() });
 const cands = (L, st, u) => L.unitCells[u].filter((x) => st.alive[x]);
@@ -220,33 +241,42 @@ function placeStar(L, st, c) {
   for (const u of L.unitsOf[c]) st.done[u] = 1;
   for (const x of L.excl[c]) st.alive[x] = 0;
 }
-function broken(L, st) {
-  for (let u = 0; u < L.unitCells.length; u++) if (!st.done[u] && !L.unitCells[u].some((x) => st.alive[x])) return true;
-  return false;
+function brokenUnit(L, st) {
+  for (let u = 0; u < L.unitCells.length; u++) if (!st.done[u] && !L.unitCells[u].some((x) => st.alive[x])) return u;
+  return -1;
 }
-function stepSingle(L, st) {
+function applyMove(L, st, move) {
+  if (move.place != null) placeStar(L, st, move.place);
+  for (const x of move.eliminate || []) st.alive[x] = 0;
+}
+
+// Each finder returns a move: { level, text, focus: cells that explain it, place?: cell, eliminate?: cells }.
+function findSingle(L, st, mode) {
   for (let u = 0; u < L.unitCells.length; u++) {
     if (st.done[u]) continue;
     const c = cands(L, st, u);
-    if (c.length === 1) { placeStar(L, st, c[0]); return true; }
+    if (c.length === 1) {
+      return { level: 1, place: c[0], focus: L.unitCells[u], text: `${cap(unitLabel(L, mode, u))} has one square left, so its star goes there.` };
+    }
   }
-  return false;
+  return null;
 }
-function stepShadow(L, st) {
+function findShadow(L, st, mode) {
   const hits = new Uint8Array(L.cells);
-  let progress = false;
   for (let u = 0; u < L.unitCells.length; u++) {
     if (st.done[u]) continue;
     const c = cands(L, st, u);
     if (!c.length) continue;
     hits.fill(0);
     for (const a of c) for (const x of L.excl[a]) hits[x]++;
-    for (let x = 0; x < L.cells; x++) {
-      if (hits[x] === c.length && st.alive[x]) { st.alive[x] = 0; progress = true; }
+    const out = [];
+    for (let x = 0; x < L.cells; x++) if (hits[x] === c.length && st.alive[x]) out.push(x);
+    if (out.length) {
+      const these = out.length === 1 ? 'the red square' : 'the red squares';
+      return { level: 2, eliminate: out, focus: c, text: `Wherever the star in ${unitLabel(L, mode, u)} goes, it rules out ${these}.` };
     }
-    if (progress) return true;
   }
-  return false;
+  return null;
 }
 function* subsets(list, k, start = 0, acc = []) {
   if (acc.length === k) { yield acc; return; }
@@ -256,7 +286,7 @@ function* subsets(list, k, start = 0, acc = []) {
     acc.pop();
   }
 }
-function stepSqueeze(L, st, sizes) {
+function findSqueeze(L, st, mode, sizes) {
   const U = L.unitCells.length;
   for (const k of sizes) {
     for (let f = 0; f < 3; f++) {
@@ -265,9 +295,9 @@ function stepSqueeze(L, st, sizes) {
         const bySpin = new Map();
         for (let u = 0; u < U; u++) {
           if (st.done[u] || L.kindOfUnit[u] !== f) continue;
-          const s = L.spinOfUnit[u];
-          if (!bySpin.has(s)) bySpin.set(s, []);
-          bySpin.get(s).push(u);
+          const sp = L.spinOfUnit[u];
+          if (!bySpin.has(sp)) bySpin.set(sp, []);
+          bySpin.get(sp).push(u);
         }
         for (const units of bySpin.values()) {
           if (units.length <= k) continue;
@@ -276,34 +306,59 @@ function stepSqueeze(L, st, sizes) {
             const touched = new Set();
             for (const u of S) for (const x of cands(L, st, u)) { inS.add(x); touched.add(L.unitsOf[x][g]); }
             if (touched.size !== k) continue;
-            let progress = false;
-            for (const t of touched) {
-              for (const x of L.unitCells[t]) if (st.alive[x] && !inS.has(x)) { st.alive[x] = 0; progress = true; }
-            }
-            if (progress) return true;
+            const out = [];
+            for (const t of touched) for (const x of L.unitCells[t]) if (st.alive[x] && !inS.has(x)) out.push(x);
+            if (!out.length) continue;
+            const sNames = groupLabel(L, mode, S);
+            const tNames = groupLabel(L, mode, [...touched]);
+            return {
+              level: k === 2 ? 3 : 4,
+              eliminate: out,
+              focus: [...inS],
+              text: `${cap(sNames)} only have room inside ${tNames}. Their ${k} stars fill those ${k}, so the red squares are out.`,
+            };
           }
         }
       }
     }
   }
-  return false;
+  return null;
 }
-function settle(L, st, maxLevel) {
+// Runs the simple steps after a trial star. Returns the unit left with no room, or -1.
+function settle(L, st, mode) {
   for (;;) {
-    if (broken(L, st)) return false;
-    if (st.done.every(Boolean)) return true;
-    if (stepSingle(L, st) || stepShadow(L, st) || (maxLevel >= 3 && stepSqueeze(L, st, [2]))) continue;
-    return true;
+    const b = brokenUnit(L, st);
+    if (b >= 0) return b;
+    if (st.done.every(Boolean)) return -1;
+    const move = findSingle(L, st, mode) || findShadow(L, st, mode) || findSqueeze(L, st, mode, [2]);
+    if (!move) return -1;
+    applyMove(L, st, move);
   }
 }
-function stepWhatIf(L, st) {
+function findWhatIf(L, st, mode) {
   for (let x = 0; x < L.cells; x++) {
     if (!st.alive[x]) continue;
     const t = cloneState(st);
     placeStar(L, t, x);
-    if (!settle(L, t, 3)) { st.alive[x] = 0; return true; }
+    const b = settle(L, t, mode);
+    if (b >= 0) {
+      return {
+        level: 5,
+        eliminate: [x],
+        focus: L.unitCells[b],
+        text: `Suppose a star went on the red square. Follow it through and ${unitLabel(L, mode, b)} ends up with no room (outlined). So that square is out.`,
+      };
+    }
   }
-  return false;
+  return null;
+}
+function findMove(L, st, mode, maxLevel = 5) {
+  return findSingle(L, st, mode)
+    || findShadow(L, st, mode)
+    || (maxLevel >= 3 && findSqueeze(L, st, mode, [2]))
+    || (maxLevel >= 4 && findSqueeze(L, st, mode, [3, 4]))
+    || (maxLevel >= 5 && findWhatIf(L, st, mode))
+    || null;
 }
 
 export function rate(p, maxLevel = 5) {
@@ -311,21 +366,26 @@ export function rate(p, maxLevel = 5) {
   const st = newState(L);
   let level = 0;
   const steps = {};
-  const tried = [
-    [1, () => stepSingle(L, st)],
-    [2, () => stepShadow(L, st)],
-    [3, () => stepSqueeze(L, st, [2])],
-    [4, () => stepSqueeze(L, st, [3, 4])],
-    [5, () => stepWhatIf(L, st)],
-  ].filter(([lv]) => lv <= maxLevel);
   for (;;) {
     if (st.done.every(Boolean)) return { solved: true, level, steps, difficulty: DIFFICULTY[Math.max(1, level)] };
-    if (broken(L, st)) return { solved: false, level, steps };
-    const hit = tried.find(([, fn]) => fn());
-    if (!hit) return { solved: false, level, steps };
-    level = Math.max(level, hit[0]);
-    steps[hit[0]] = (steps[hit[0]] || 0) + 1;
+    if (brokenUnit(L, st) >= 0) return { solved: false, level, steps };
+    const move = findMove(L, st, p.mode, maxLevel);
+    if (!move) return { solved: false, level, steps };
+    applyMove(L, st, move);
+    level = Math.max(level, move.level);
+    steps[move.level] = (steps[move.level] || 0) + 1;
   }
+}
+
+// The next deduction from a player's position. `stars` and `crosses` must agree with the
+// answer (the app checks that first). Returns a move, or null if none is found.
+export function nextDeduction(p, stars, crosses) {
+  const L = logicModel(p);
+  const st = newState(L);
+  for (const s of stars) placeStar(L, st, s);
+  for (const x of crosses) st.alive[x] = 0;
+  if (st.done.every(Boolean)) return null;
+  return findMove(L, st, p.mode);
 }
 
 // ---------- Generator ----------

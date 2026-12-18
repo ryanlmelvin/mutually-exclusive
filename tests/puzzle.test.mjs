@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { MODES, LEVELS, generate, countSolutions, check, attacks, excludedBy, spinOf, rate } from '../docs/puzzle.js';
+import { MODES, LEVELS, generate, countSolutions, check, attacks, excludedBy, spinOf, rate, nextDeduction } from '../docs/puzzle.js';
 
 function connected(n, regions, k) {
   const cells = regions.flatMap((g, i) => (g === k ? [i] : []));
@@ -94,4 +94,26 @@ test('rate refuses a board that needs guessing', () => {
   const n = 5;
   const p = { mode: 'rookie', n, regions: Array.from({ length: 25 }, (_, i) => Math.floor(i / 5)) };
   assert.ok(!rate(p).solved);
+});
+
+test('following hints alone solves every mode, and each hint explains itself', () => {
+  for (const mode of Object.keys(MODES)) {
+    const p = generate(mode, MODES[mode].defaultSize, 21, { target: MODES[mode].levels.at(-1) });
+    const stars = [];
+    const crosses = new Set();
+    for (let guard = 0; guard < 500 && !check(p, stars).solved; guard++) {
+      const move = nextDeduction(p, stars, [...crosses]);
+      assert.ok(move, `${mode}: a hint is always available`);
+      assert.ok(move.text.length > 10 && !move.text.includes('undefined'), move.text);
+      if (move.place != null) {
+        assert.ok(p.solution.includes(move.place), `${mode}: hinted star is right`);
+        stars.push(move.place);
+      }
+      for (const x of move.eliminate || []) {
+        assert.ok(!p.solution.includes(x), `${mode}: hinted cross is right`);
+        crosses.add(x);
+      }
+    }
+    assert.ok(check(p, stars).solved, `${mode}: solved by hints`);
+  }
 });

@@ -1,7 +1,7 @@
-import { MODES, MODE_ORDER, LEVELS, generate, check, excludedBy, hashSeed, spinOf, pawnOf } from './puzzle.js';
+import { MODES, MODE_ORDER, LEVELS, generate, check, excludedBy, nextDeduction, hashSeed, spinOf, pawnOf } from './puzzle.js';
 import { setupUpdates } from './sw-register.js';
 
-const RELEASE = '1.1.0';
+const RELEASE = '1.2.0';
 const KEY = `mutually-exclusive:${new URL('./', document.baseURI).pathname}:`;
 const store = {
   get(k) { try { return localStorage.getItem(KEY + k); } catch { return null; } },
@@ -33,7 +33,7 @@ let prefs = { mode: 'classic', sizes: {}, levels: {}, autoCross: false, ...store
 prefs.levels ||= {};
 if (!MODES[prefs.mode]) prefs.mode = 'classic';
 let stats = store.json('stats', {}); // `${mode}:${n}:${level}` -> { solved, best, next }
-let game = null; // { puzzle, level, index, marks, elapsed, solved, hints }
+let game = null; // { puzzle, level, index, marks, elapsed, solved, hints (stars a hint placed), hintCount }
 let history = [];
 
 const sizeFor = (mode) => (MODES[mode].sizes.includes(prefs.sizes[mode]) ? prefs.sizes[mode] : MODES[mode].defaultSize);
@@ -101,7 +101,7 @@ async function freshGame(mode, n, level) {
   const puzzle = await buildPuzzle(mode, n, level, index);
   s.next = Math.max(s.next, index + 1);
   saveStats();
-  return { puzzle, level, index, marks: new Array(n * n).fill(EMPTY), elapsed: 0, solved: false, hints: [] };
+  return { puzzle, level, index, marks: new Array(n * n).fill(EMPTY), elapsed: 0, solved: false, hints: [], hintCount: 0 };
 }
 
 let opening = 0;
@@ -115,6 +115,10 @@ async function openGame(mode, n, level, { fresh = false } = {}) {
   savePrefs();
   let g = fresh ? null : store.json(`game:${statKey(mode, n, level)}`, null);
   if (!g || g.puzzle?.mode !== mode || g.puzzle?.n !== n || g.marks?.length !== n * n || g.solved) {
+    // Lock the old board while the new one is built.
+    game = null;
+    boardEl.classList.add('stale');
+    for (const id of ['#undo-button', '#clear-button', '#hint-button']) $(id).disabled = true;
     renderChrome({ mode, n, level });
     const slow = setTimeout(() => {
       if (token !== opening) return;
@@ -137,7 +141,7 @@ async function openGame(mode, n, level, { fresh = false } = {}) {
   history = [];
   saveGame();
   overlay.hidden = true;
-  boardEl.classList.remove('won');
+  boardEl.classList.remove('won', 'stale');
   renderChrome();
   buildBoard();
   paint();
@@ -207,8 +211,8 @@ function renderChrome(view = { mode: game.puzzle.mode, n: game.puzzle.n, level: 
     b.addEventListener('click', () => { if (lv !== level) openGame(mode, n, lv); });
     return b;
   }));
-  const info = MODES[mode];
-  $('#rule').innerHTML = `<b>${info.piece}.</b> ${info.rules.join(' ')}`;
+  activeHint = null;
+  renderRule();
   const current = game && game.puzzle.mode === mode && game.puzzle.n === n && game.level === level;
   $('#puzzle-id').textContent = current ? `#${game.index}` : '';
   timerEl.textContent = fmt(current ? game.elapsed : 0);
@@ -254,6 +258,10 @@ function starsOf(marks) {
 
 function paint(popCell = -1) {
   const p = game.puzzle;
+  if (activeHint && activeHint.sig !== game.marks.join('')) { activeHint = null; renderRule(); }
+  const focus = new Set(activeHint?.focus || []);
+  const out = new Set(activeHint?.eliminate || []);
+  const place = activeHint?.place ?? -1;
   const { n, mode } = p;
   const stars = starsOf(game.marks);
   const result = check(p, stars);
@@ -273,6 +281,9 @@ function paint(popCell = -1) {
     el.classList.toggle('bad', result.bad.has(i));
     el.classList.toggle('hinted', m === STAR && game.hints.includes(i));
     el.classList.toggle('pop', i === popCell);
+    el.classList.toggle('focus', focus.has(i));
+    el.classList.toggle('target-x', out.has(i));
+    el.classList.toggle('target-star', i === place);
     const r = Math.floor(i / n) + 1, c = (i % n) + 1;
     const what = state === 'star' ? (spin ? `spin ${spinOf(n, i)} star` : ranks ? `${pawnOf(n, i)} pawn` : 'star') : state === 'cross' ? 'crossed out' : 'empty';
     el.setAttribute('aria-label', `Row ${r}, column ${c}, ${what}${result.bad.has(i) ? ', conflict' : ''}`);
@@ -286,7 +297,10 @@ function paint(popCell = -1) {
   $('#count').innerHTML = `Stars <b>${stars.length}/${need}</b>`;
   $('#undo-button').disabled = !history.length || game.solved;
   $('#clear-button').disabled = game.solved || game.marks.every((x) => x === EMPTY);
-  $('#hint-button').disabled = game.solved;
+  const hintButton = $('#hint-button');
+  hintButton.disabled = game.solved;
+  hintButton.textContent = activeHint ? 'Do it' : 'Hint';
+  hintButton.classList.toggle('chip-go', !!activeHint);
   if (result.solved && !game.solved) win();
 }
 
@@ -407,26 +421,117 @@ $('#clear-button').addEventListener('click', () => {
   commit(before);
   paint();
 });
+// ---------- Hints: explain the next deduction, then offer to do it ----------
+let activeHint = null; // { text, focus, place, eliminate, apply(), sig }
+const where = (i) => `row ${Math.floor(i / game.puzzle.n) + 1}, column ${(i % game.puzzle.n) + 1}`;
+
+function findHint() {
+  const p = game.puzzle;
+  const sol = new Set(p.solution);
+  const stars = starsOf(game.marks);
+  const crosses = [];
+  game.marks.forEach((m, i) => { if (m === CROSS) crosses.push(i); });
+  const wrongStars = stars.filter((s) => !sol.has(s));
+  if (check(p, stars).bad.size) {
+    return {
+      text: 'Some of your stars clash (shown in red). The hint takes away the ones that don\'t belong.',
+      focus: wrongStars, eliminate: wrongStars,
+      apply: () => { for (const s of wrongStars) game.marks[s] = CROSS; },
+    };
+  }
+  if (wrongStars.length) {
+    const s = wrongStars[0];
+    return {
+      text: `The star at ${where(s)} isn't part of the answer, so it's in the way of the right ones.`,
+      focus: [s], eliminate: [s],
+      apply: () => { game.marks[s] = CROSS; },
+    };
+  }
+  const wrongCross = crosses.find((x) => sol.has(x));
+  if (wrongCross !== undefined) {
+    return {
+      text: `The cross at ${where(wrongCross)} is covering a square the answer needs.`,
+      focus: [wrongCross],
+      apply: () => { game.marks[wrongCross] = EMPTY; },
+    };
+  }
+  if (!prefs.autoCross) {
+    for (const s of stars) {
+      const more = excludedBy(p, s).filter((x) => game.marks[x] === EMPTY);
+      if (more.length) {
+        return {
+          text: `Your star at ${where(s)} already rules out the red square${more.length === 1 ? '' : 's'}.`,
+          focus: [s], eliminate: more,
+          apply: () => { for (const x of more) game.marks[x] = CROSS; },
+        };
+      }
+    }
+  }
+  const move = nextDeduction(p, stars, crosses);
+  if (move) {
+    return {
+      text: move.text,
+      focus: move.focus, place: move.place, eliminate: move.eliminate,
+      apply: () => {
+        if (move.place != null) {
+          game.marks[move.place] = STAR;
+          game.hints.push(move.place);
+          // Save a round trip: cross what the new star rules out (auto-cross shows dots instead).
+          if (!prefs.autoCross) for (const x of excludedBy(p, move.place)) if (game.marks[x] === EMPTY) game.marks[x] = CROSS;
+        }
+        for (const x of move.eliminate || []) if (game.marks[x] === EMPTY) game.marks[x] = CROSS;
+      },
+    };
+  }
+  // Shouldn't happen: every board is solvable by deduction. Reveal a star instead.
+  const missing = p.solution.filter((i) => game.marks[i] !== STAR);
+  if (!missing.length) return null;
+  const t = missing[0];
+  return {
+    text: 'Here\'s a star that belongs to the answer.', focus: [], place: t,
+    apply: () => { game.marks[t] = STAR; game.hints.push(t); },
+  };
+}
+
+function renderRule() {
+  const rule = $('#rule');
+  if (activeHint) {
+    rule.innerHTML = '';
+    const b = document.createElement('b');
+    b.textContent = 'Hint. ';
+    rule.append(b, activeHint.text);
+    rule.classList.add('hinting');
+  } else {
+    const info = MODES[prefs.mode];
+    rule.innerHTML = `<b>${info.piece}.</b> ${info.rules.join(' ')}`;
+    rule.classList.remove('hinting');
+  }
+}
+function clearHint() {
+  if (!activeHint) return;
+  activeHint = null;
+  renderRule();
+}
 $('#hint-button').addEventListener('click', () => {
   if (!game || game.solved) return;
-  const sol = new Set(game.puzzle.solution);
-  const before = game.marks.slice();
-  // Take back a wrong star first; otherwise place one right star.
-  const wrong = game.marks.findIndex((m, i) => m === STAR && !sol.has(i));
-  let target;
-  if (wrong >= 0) {
-    game.marks[wrong] = CROSS;
-    target = wrong;
-  } else {
-    const missing = game.puzzle.solution.filter((i) => game.marks[i] !== STAR);
-    if (!missing.length) return;
-    target = missing[Math.floor(Math.random() * missing.length)];
-    game.marks[target] = STAR;
-    game.hints.push(target);
+  if (activeHint) {
+    // Second tap: do it.
+    const before = game.marks.slice();
+    const h = activeHint;
+    activeHint = null;
+    h.apply();
+    commit(before);
+    renderRule();
+    paint(h.place ?? -1);
+    return;
   }
-  commit(before);
-  paint(target);
-  cells[target].focus({ preventScroll: true });
+  const h = findHint();
+  if (!h) return;
+  game.hintCount = (game.hintCount || 0) + 1;
+  saveGame();
+  activeHint = { ...h, sig: game.marks.join('') };
+  renderRule();
+  paint();
 });
 
 function win() {
@@ -435,14 +540,15 @@ function win() {
   const p = game.puzzle;
   const s = stats[statKey(p.mode, p.n, game.level)] ||= { solved: 0, best: 0, next: game.index + 1 };
   s.solved++;
-  const clean = game.hints.length === 0;
+  const used = game.hintCount ?? game.hints.length;
+  const clean = used === 0;
   const record = clean && (!s.best || game.elapsed < s.best);
   if (record) s.best = game.elapsed;
   saveStats();
   saveGame();
   boardEl.classList.add('won');
   paint();
-  const line = !clean ? `With ${game.hints.length} hint${game.hints.length === 1 ? '' : 's'}.` : record ? (s.solved > 1 ? 'New best.' : 'First one down.') : `Best ${fmt(s.best)}.`;
+  const line = !clean ? `With ${used} hint${used === 1 ? '' : 's'}.` : record ? (s.solved > 1 ? 'New best.' : 'First one down.') : `Best ${fmt(s.best)}.`;
   setTimeout(() => {
     overlay.innerHTML = `<div class="card" role="dialog" aria-labelledby="win-title">
       <h2 id="win-title">Mutually exclusive.</h2>
