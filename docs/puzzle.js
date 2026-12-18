@@ -11,15 +11,15 @@
 export const MODES = {
   rookie: {
     name: 'Rook', one: 'rook', many: 'rooks', sizes: [5, 6], defaultSize: 5, levels: ['Easy'],
-    rules: ['One rook in every row, column and region.', 'That\'s it. Rooks may touch.'],
+    rules: ['One rook in every row, column and region.', 'That\'s it. Rooks may be adjacent.'],
   },
   classic: {
     name: 'King', one: 'king', many: 'kings', sizes: [6, 7, 8, 9], defaultSize: 7, levels: ['Easy', 'Medium', 'Hard'],
-    rules: ['One king in every row, column and region.', 'Kings can\'t touch, not even at the corners.'],
+    rules: ['One king in every row, column and region.', 'Kings can\'t be adjacent, not even diagonally.'],
   },
   knight: {
     name: 'Knight', one: 'knight', many: 'knights', sizes: [6, 7, 8], defaultSize: 7, levels: ['Easy', 'Medium', 'Hard'],
-    rules: ['One knight in every row, column and region.', 'No two knights a knight\'s move apart (an L: two one way, one across). Touching is fine.'],
+    rules: ['One knight in every row, column and region.', 'No two knights a knight\'s move apart (an L: two one way, one across). Being adjacent is fine.'],
   },
   queen: {
     name: 'Queen', one: 'queen', many: 'queens', sizes: [8, 9], defaultSize: 8, levels: ['Medium', 'Hard'],
@@ -30,7 +30,7 @@ export const MODES = {
     rules: [
       'Squares alternate spin up and spin down.',
       'Every row, column and region gets one spin-up and one spin-down particle.',
-      'Two particles with the same spin can\'t touch. Opposite spins can.',
+      'Two particles with the same spin can\'t be adjacent. Opposite spins can.',
     ],
   },
   pawns: {

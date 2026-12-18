@@ -10,11 +10,12 @@ Modes (`MODES` in `docs/puzzle.js`, shown name then internal key). Each mode is 
 piece and draws that piece on the board instead of a star (`SVG`/`GLYPH` in `app.js`); the
 text says "king", "queens" etc. via each mode's `one`/`many`. Spin Class keeps its name and
 places spin-up/spin-down arrows. Internal keys stay as they were so saves and stats carry over.
-- King (`classic`): stars can't touch, diagonals included.
+- King (`classic`): kings can't be adjacent, diagonals included. Rule text says "adjacent",
+  never "touch" (Ryan's wording).
 - Knight (`knight`): no two stars a knight's move apart.
 - Queen (`queen`): no two stars on a shared diagonal.
 - Spin Class (`spin`, Fermion): squares alternate spin up and down. Each row, column and region needs
-  one up star and one down star, and same-spin stars can't touch (only diagonal neighbours
+  one up star and one down star, and same-spin stars can't be adjacent (only diagonal neighbours
   share a spin). Only even sizes work: on odd boards the parities can't balance, and 6×6 has
   no valid placement at all.
 - Pawns (`pawns`): even rows hold white pawns (attack diagonally up), odd rows black (attack
