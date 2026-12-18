@@ -66,7 +66,9 @@ HOST=192.168.1.42 npm start   # reachable from a phone on the same Wi-Fi
   and prefetches the next board while you play.
 - `docs/app.js`: DOM board (one button per cell), tap cycle empty → cross → star, drag to
   cross, long-press preview, undo, hints, auto-cross dots, attack lines, timer, stats, saves (`localStorage`, keys
-  prefixed `mutually-exclusive:<path>:`).
+  prefixed `mutually-exclusive:<path>:`). The ‹ › arrows flip between puzzle numbers: `game:<mode:n:level>`
+  holds the current game whole, `play:<mode:n:level>:<index>` keeps each opened puzzle's
+  progress (marks, time, solved), and stats track `cur` (puzzle on screen) and `next`.
 - `docs/sw.js` + `docs/sw-register.js`: offline cache and the "Update now" flow, shared with
   Proof of Stack. `docs/update.html` is the independent recovery page.
 
