@@ -7,6 +7,7 @@ Place one star in every row, column and region. Each mode adds a spacing rule:
 - **Classic**: stars can't touch, not even at the corners.
 - **Knight Shift**: no two stars a knight's move apart.
 - **Royal Pain**: no two stars on the same diagonal.
+- **Elbow Room**: stars can't touch and can't be a knight's move apart.
 - **Spin Class**: one spin-up and one spin-down star per row, column and region; same spins can't touch.
 - **Pawn Shop**: white pawns attack diagonally up, black pawns diagonally down.
 - **Rookie**: just rows, columns and regions.

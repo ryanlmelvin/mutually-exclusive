@@ -10,6 +10,8 @@ Modes (`MODES` in `docs/puzzle.js`):
 - Classic (King): stars can't touch, diagonals included.
 - Knight Shift (Knight): no two stars a knight's move apart.
 - Royal Pain (Queen): no two stars on a shared diagonal.
+- Elbow Room (King + Knight): stars can't touch and can't be a knight's move apart. No
+  placement exists on 6×6, so it starts at 7×7.
 - Spin Class (Fermion): squares alternate spin up and down. Each row, column and region needs
   one up star and one down star, and same-spin stars can't touch (only diagonal neighbours
   share a spin). Only even sizes work: on odd boards the parities can't balance, and 6×6 has
@@ -26,6 +28,8 @@ Design decisions already made with the user:
 - Rows and columns always stay; the piece replaces only the no-touching rule. Without the
   row/column rule, Knight-, King- and Bishop-only boards are badly under-constrained (Knight
   can never be unique: all stars on one square colour never attack).
+- Bishop + King is identical to Royal Pain once rows and columns are in (the only extra squares
+  a king reaches share a row or column), so it isn't a mode.
 - Plain pawns are identical to King once rows and columns are in, hence coloured pawns.
 
 Visual rule: region fills are the only decorative colour. Blue = selected/primary action,
@@ -75,4 +79,4 @@ changes which board each seed makes; bump the `'v2'` seed salt in `app.js` when 
 
 ## Ideas not built yet
 
-- Bishop + King; Rook + King + Knight as a hard tier.
+- None listed. Elbow Room was the Rook + King + Knight idea.
