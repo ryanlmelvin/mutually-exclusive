@@ -1,0 +1,131 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+    <meta name="theme-color" content="#ECEDF0">
+    <meta name="color-scheme" content="light dark">
+    <script>
+      // Apply a forced theme before first paint; "auto" follows the system via CSS.
+      try {
+        const t = localStorage.getItem(`mutually-exclusive:${new URL('./', document.baseURI).pathname}:theme`);
+        if (t === 'light' || t === 'dark') document.documentElement.dataset.theme = t;
+        if (t === 'dark' || (t !== 'light' && matchMedia('(prefers-color-scheme: dark)').matches)) {
+          document.querySelector('meta[name="theme-color"]').content = '#131417';
+        }
+      } catch { /* Defaults apply. */ }
+    </script>
+    <meta name="description" content="Endless logic puzzles for pieces that can't stand each other. One star per row, column and region, with chess and physics twists.">
+    <meta name="mobile-web-app-capable" content="yes">
+    <meta name="apple-mobile-web-app-title" content="Mutually Exclusive">
+    <title>Mutually Exclusive</title>
+    <link rel="icon" type="image/svg+xml" href="./icons/icon.svg">
+    <link rel="apple-touch-icon" href="./icons/apple-touch-icon.png">
+    <link rel="manifest" href="./manifest.webmanifest">
+    <link rel="stylesheet" href="./styles.css">
+    <script type="module" src="./app.js"></script>
+  </head>
+  <body>
+    <div class="app">
+      <header class="bar">
+        <button type="button" id="menu-button" class="brand" aria-haspopup="dialog" aria-controls="menu-dialog" aria-label="Mutually Exclusive menu">
+          <img src="./icons/icon.svg" width="28" height="28" alt=""><span>Mutually Exclusive</span>
+        </button>
+        <div id="update-notice" hidden>
+          <span id="update-status" role="status" aria-live="polite"></span>
+          <button type="button" id="update-button" class="chip chip-go">Update now</button>
+        </div>
+        <span class="spacer"></span>
+        <button type="button" id="install-button" class="chip" aria-haspopup="dialog" aria-controls="install-dialog">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v12m-4-4 4 4 4-4M5 16v5h14v-5"/></svg>Install
+        </button>
+      </header>
+
+      <nav class="modes" id="modes" aria-label="Mode"></nav>
+
+      <div class="info">
+        <div class="sizes" id="sizes" role="group" aria-label="Board size"></div>
+        <span class="spacer"></span>
+        <span class="meta"><span id="puzzle-id"></span> <b id="timer">0:00</b></span>
+      </div>
+      <p class="rule" id="rule"></p>
+
+      <main id="stage">
+        <div id="board-wrap">
+          <div id="board" role="grid" aria-label="Puzzle board"></div>
+          <svg id="lines" aria-hidden="true"></svg>
+        </div>
+        <div id="overlay" class="overlay" hidden></div>
+      </main>
+
+      <div class="actions">
+        <button type="button" id="undo-button" class="chip">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 14 4 9l5-5"/><path d="M4 9h10a6 6 0 0 1 0 12h-3"/></svg>Undo
+        </button>
+        <button type="button" id="clear-button" class="chip">Clear</button>
+        <button type="button" id="hint-button" class="chip">Hint</button>
+        <span class="spacer"></span>
+        <span class="count" id="count"></span>
+      </div>
+      <span id="offline-status" hidden></span>
+    </div>
+
+    <dialog id="menu-dialog" aria-labelledby="menu-title">
+      <div class="dialog-head">
+        <h2 id="menu-title">Mutually Exclusive</h2>
+        <form method="dialog"><button class="chip icon" aria-label="Close menu" title="Close"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6 6 12 12M18 6 6 18"/></svg></button></form>
+      </div>
+      <p class="tagline">One of each. None of both.</p>
+      <div id="menu-update" hidden>
+        <p id="menu-update-status" role="status"></p>
+        <button type="button" id="menu-update-button" class="chip chip-go">Update now</button>
+      </div>
+      <h3>How to play</h3>
+      <p>Tap a square once to cross it out, twice for a star, three times to clear it. Drag to cross out several. Every puzzle has exactly one answer.</p>
+      <div id="mode-rules"></div>
+      <h3>Options</h3>
+      <label class="toggle"><input type="checkbox" id="auto-cross"> Auto-cross: dot the squares each star rules out</label>
+      <div class="theme-row" role="group" aria-label="Theme">
+        <span>Theme</span>
+        <button type="button" class="chip" data-theme-choice="auto" aria-pressed="true">Auto</button>
+        <button type="button" class="chip" data-theme-choice="light" aria-pressed="false">Light</button>
+        <button type="button" class="chip" data-theme-choice="dark" aria-pressed="false">Dark</button>
+      </div>
+      <div class="menu-actions">
+        <button type="button" id="skip-button" class="chip">Skip this puzzle</button>
+      </div>
+      <h3>Solved</h3>
+      <table id="stats-table" class="stats"></table>
+      <h3>About</h3>
+      <p>By <a href="https://ryanlmelvin.com">Ryan L. Melvin</a>.</p>
+      <p class="fine">No fermions were harmed. Release <span id="release-id"></span>.</p>
+      <p class="fine"><a href="https://github.com/ryanlmelvin/mutually-exclusive" target="_blank" rel="noopener noreferrer">Source</a> · <a href="https://github.com/ryanlmelvin/mutually-exclusive/issues/new" target="_blank" rel="noopener noreferrer">Report a bug</a> · <a href="./update.html">Update troubleshooting</a></p>
+    </dialog>
+
+    <dialog id="install-dialog" aria-labelledby="install-title">
+      <h2 id="install-title">Install Mutually Exclusive</h2>
+      <details open>
+        <summary>iPhone or iPad</summary>
+        <ol>
+          <li>Open Mutually Exclusive in Safari.</li>
+          <li>Tap Share (the square with an up arrow). You may need to tap the … menu first.</li>
+          <li>Choose Add to Home Screen. If missing, find it under Edit Actions.</li>
+          <li>Turn on Open as Web App if shown, then tap Add.</li>
+        </ol>
+      </details>
+      <details open>
+        <summary>Android</summary>
+        <ol>
+          <li>Open Mutually Exclusive in Chrome.</li>
+          <li>Tap the ⋮ menu, then Add to home screen or Install app.</li>
+          <li>Choose Install if offered and follow the prompts.</li>
+        </ol>
+      </details>
+      <details>
+        <summary>Computer</summary>
+        <p>In Chrome or Edge, look for Install in the address bar or browser menu. On a Mac in Safari, choose File → Add to Dock.</p>
+      </details>
+      <form method="dialog"><button class="chip chip-go">Close</button></form>
+    </dialog>
+  </body>
+</html>

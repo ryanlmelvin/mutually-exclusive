@@ -1,0 +1,413 @@
+import { MODES, MODE_ORDER, generate, check, excludedBy, hashSeed, spinOf } from './puzzle.js';
+import { setupUpdates } from './sw-register.js';
+
+const RELEASE = '1.0.0';
+const KEY = `mutually-exclusive:${new URL('./', document.baseURI).pathname}:`;
+const store = {
+  get(k) { try { return localStorage.getItem(KEY + k); } catch { return null; } },
+  set(k, v) { try { localStorage.setItem(KEY + k, v); return true; } catch { return false; } },
+  json(k, fallback) { try { return JSON.parse(this.get(k)) ?? fallback; } catch { return fallback; } },
+};
+
+const $ = (sel) => document.querySelector(sel);
+const boardEl = $('#board');
+const linesEl = $('#lines');
+const overlay = $('#overlay');
+const menuDialog = $('#menu-dialog');
+const installDialog = $('#install-dialog');
+const timerEl = $('#timer');
+
+const EMPTY = 0, CROSS = 1, STAR = 2;
+const SVG = {
+  star: '<svg class="star" viewBox="0 0 24 24"><path d="M12 2.5l2.8 6.1 6.7.7-5 4.5 1.4 6.6L12 17l-5.9 3.4 1.4-6.6-5-4.5 6.7-.7z"/></svg>',
+  up: '<svg class="star" viewBox="0 0 24 24"><path d="M12 2 21 13h-5.5v9h-7v-9H3z"/></svg>',
+  down: '<svg class="star" viewBox="0 0 24 24"><path d="M12 22 3 11h5.5V2h7v9H21z"/></svg>',
+  cross: '<svg class="cross" viewBox="0 0 10 10"><path d="M1 1l8 8M9 1 1 9"/></svg>',
+  dot: '<svg class="dot" viewBox="0 0 10 10"><circle cx="5" cy="5" r="5"/></svg>',
+};
+
+// ---------- Saved state ----------
+let prefs = { mode: 'classic', sizes: {}, autoCross: false, ...store.json('prefs', {}) };
+if (!MODES[prefs.mode]) prefs.mode = 'classic';
+let stats = store.json('stats', {}); // `${mode}:${n}` -> { solved, best, next }
+let game = null; // { puzzle, index, marks, elapsed, solved, hints }
+let history = [];
+
+const sizeFor = (mode) => (MODES[mode].sizes.includes(prefs.sizes[mode]) ? prefs.sizes[mode] : MODES[mode].defaultSize);
+const statKey = (mode, n) => `${mode}:${n}`;
+const savePrefs = () => store.set('prefs', JSON.stringify(prefs));
+const saveStats = () => store.set('stats', JSON.stringify(stats));
+function saveGame() {
+  if (!game) return true;
+  syncTimer();
+  return store.set(`game:${statKey(game.puzzle.mode, game.puzzle.n)}`, JSON.stringify(game));
+}
+
+function freshGame(mode, n) {
+  const s = stats[statKey(mode, n)] ||= { solved: 0, best: 0, next: 1 };
+  const index = s.next++;
+  saveStats();
+  const puzzle = generate(mode, n, hashSeed('v1', mode, n, index));
+  return { puzzle, index, marks: new Array(n * n).fill(EMPTY), elapsed: 0, solved: false, hints: [] };
+}
+
+function openGame(mode, n, { fresh = false } = {}) {
+  saveGame();
+  let g = fresh ? null : store.json(`game:${statKey(mode, n)}`, null);
+  if (!g || g.puzzle?.mode !== mode || g.puzzle?.n !== n || g.marks?.length !== n * n || g.solved) g = freshGame(mode, n);
+  game = g;
+  history = [];
+  prefs.mode = mode;
+  prefs.sizes[mode] = n;
+  savePrefs();
+  saveGame();
+  overlay.hidden = true;
+  boardEl.classList.remove('won');
+  renderChrome();
+  buildBoard();
+  paint();
+  startTimer();
+}
+
+// ---------- Timer ----------
+let runningSince = 0;
+function syncTimer() {
+  if (runningSince && game) {
+    const now = performance.now();
+    game.elapsed += now - runningSince;
+    runningSince = now;
+  }
+}
+function startTimer() { if (game && !game.solved && !document.hidden) runningSince = performance.now(); }
+function stopTimer() { syncTimer(); runningSince = 0; }
+const fmt = (ms) => {
+  const s = Math.floor(ms / 1000);
+  const h = Math.floor(s / 3600);
+  const mm = String(Math.floor((s % 3600) / 60));
+  const ss = String(s % 60).padStart(2, '0');
+  return h ? `${h}:${mm.padStart(2, '0')}:${ss}` : `${mm}:${ss}`;
+};
+function tick() {
+  syncTimer();
+  if (game) timerEl.textContent = fmt(game.elapsed);
+}
+setInterval(tick, 500);
+document.addEventListener('visibilitychange', () => {
+  if (document.hidden) { stopTimer(); saveGame(); } else startTimer();
+});
+window.addEventListener('pagehide', saveGame);
+
+// ---------- Chrome: modes, sizes, rule ----------
+function renderChrome() {
+  const { mode, n } = game.puzzle;
+  const modesEl = $('#modes');
+  modesEl.replaceChildren(...MODE_ORDER.map((m) => {
+    const b = document.createElement('button');
+    b.type = 'button';
+    b.className = 'chip';
+    b.textContent = MODES[m].name;
+    b.setAttribute('aria-pressed', String(m === mode));
+    b.addEventListener('click', () => { if (m !== game.puzzle.mode) openGame(m, sizeFor(m)); });
+    return b;
+  }));
+  modesEl.querySelector('[aria-pressed="true"]')?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+  const sizesEl = $('#sizes');
+  sizesEl.replaceChildren(...MODES[mode].sizes.map((size) => {
+    const b = document.createElement('button');
+    b.type = 'button';
+    b.className = 'chip';
+    b.textContent = `${size}×${size}`;
+    b.setAttribute('aria-pressed', String(size === n));
+    b.addEventListener('click', () => { if (size !== game.puzzle.n) openGame(mode, size); });
+    return b;
+  }));
+  const info = MODES[mode];
+  $('#rule').innerHTML = `<b>${info.piece}.</b> ${info.rules.join(' ')}`;
+  $('#puzzle-id').textContent = `#${game.index}`;
+  timerEl.textContent = fmt(game.elapsed);
+}
+
+// ---------- Board ----------
+let cells = [];
+function buildBoard() {
+  const { n, regions, mode } = game.puzzle;
+  boardEl.style.setProperty('--n', n);
+  boardEl.setAttribute('aria-label', `${MODES[mode].name} puzzle, ${n} by ${n}`);
+  linesEl.setAttribute('viewBox', `0 0 ${n} ${n}`);
+  const wall = 'var(--wall)';
+  const w = n >= 9 ? 2 : 2.5;
+  cells = [];
+  const frag = document.createDocumentFragment();
+  for (let i = 0; i < n * n; i++) {
+    const r = Math.floor(i / n), c = i % n;
+    const el = document.createElement('button');
+    el.type = 'button';
+    el.className = 'cell';
+    el.dataset.i = i;
+    el.tabIndex = i === 0 ? 0 : -1;
+    el.style.setProperty('--rc', `var(--r${regions[i] % 10})`);
+    const walls = [];
+    if (r > 0 && regions[i - n] !== regions[i]) walls.push(`inset 0 ${w}px 0 ${wall}`);
+    if (r < n - 1 && regions[i + n] !== regions[i]) walls.push(`inset 0 -${w}px 0 ${wall}`);
+    if (c > 0 && regions[i - 1] !== regions[i]) walls.push(`inset ${w}px 0 0 ${wall}`);
+    if (c < n - 1 && regions[i + 1] !== regions[i]) walls.push(`inset -${w}px 0 0 ${wall}`);
+    if (walls.length) el.style.setProperty('--walls', walls.join(', '));
+    if (MODES[mode].spin && spinOf(n, i) === 'down') el.classList.add('down');
+    cells.push(el);
+    frag.append(el);
+  }
+  boardEl.replaceChildren(frag);
+}
+
+function starsOf(marks) {
+  const out = [];
+  marks.forEach((m, i) => { if (m === STAR) out.push(i); });
+  return out;
+}
+
+function paint(popCell = -1) {
+  const p = game.puzzle;
+  const { n, mode } = p;
+  const stars = starsOf(game.marks);
+  const result = check(p, stars);
+  const dotted = new Set();
+  if (prefs.autoCross) for (const s of stars) for (const x of excludedBy(p, s)) dotted.add(x);
+  const spin = !!MODES[mode].spin;
+  for (let i = 0; i < n * n; i++) {
+    const el = cells[i];
+    const m = game.marks[i];
+    const state = m === STAR ? 'star' : m === CROSS ? 'cross' : dotted.has(i) ? 'dot' : 'empty';
+    if (el.dataset.state !== state) {
+      el.dataset.state = state;
+      el.innerHTML = state === 'star' ? SVG[spin ? spinOf(n, i) : 'star'] : state === 'cross' ? SVG.cross : state === 'dot' ? SVG.dot : '';
+    }
+    el.classList.toggle('bad', result.bad.has(i));
+    el.classList.toggle('hinted', m === STAR && game.hints.includes(i));
+    el.classList.toggle('pop', i === popCell);
+    const r = Math.floor(i / n) + 1, c = (i % n) + 1;
+    const what = state === 'star' ? (spin ? `spin ${spinOf(n, i)} star` : 'star') : state === 'cross' ? 'crossed out' : 'empty';
+    el.setAttribute('aria-label', `Row ${r}, column ${c}, ${what}${result.bad.has(i) ? ', conflict' : ''}`);
+  }
+  // Attack lines make knight and long-diagonal clashes visible.
+  linesEl.innerHTML = result.pairs.map(([a, b]) => {
+    const x1 = (a % n) + 0.5, y1 = Math.floor(a / n) + 0.5, x2 = (b % n) + 0.5, y2 = Math.floor(b / n) + 0.5;
+    return `<line x1="${x1}" y1="${y1}" x2="${x2}" y2="${y2}"/>`;
+  }).join('');
+  const need = spin ? 2 * n : n;
+  $('#count').innerHTML = `Stars <b>${stars.length}/${need}</b>`;
+  $('#undo-button').disabled = !history.length || game.solved;
+  $('#clear-button').disabled = game.solved || game.marks.every((x) => x === EMPTY);
+  $('#hint-button').disabled = game.solved;
+  if (result.solved && !game.solved) win();
+}
+
+function commit(before) {
+  if (before.some((m, i) => m !== game.marks[i])) {
+    history.push(before);
+    if (history.length > 300) history.shift();
+    saveGame();
+  }
+}
+
+function cycle(i) {
+  if (game.solved) return;
+  const before = game.marks.slice();
+  game.marks[i] = (game.marks[i] + 1) % 3;
+  if (game.marks[i] !== STAR) game.hints = game.hints.filter((h) => h !== i);
+  commit(before);
+  paint(game.marks[i] === STAR ? i : -1);
+}
+
+// ---------- Input: tap cycles, drag paints crosses ----------
+let drag = null;
+const cellAt = (x, y) => {
+  const el = document.elementFromPoint(x, y)?.closest?.('.cell');
+  return el && boardEl.contains(el) ? Number(el.dataset.i) : -1;
+};
+boardEl.addEventListener('pointerdown', (e) => {
+  if (game.solved || (e.pointerType === 'mouse' && e.button !== 0)) return;
+  const i = cellAt(e.clientX, e.clientY);
+  if (i < 0) return;
+  e.preventDefault();
+  boardEl.setPointerCapture(e.pointerId);
+  drag = { id: e.pointerId, start: i, last: i, moved: false, paint: null, before: game.marks.slice() };
+});
+boardEl.addEventListener('pointermove', (e) => {
+  if (!drag || e.pointerId !== drag.id) return;
+  const i = cellAt(e.clientX, e.clientY);
+  if (i < 0 || i === drag.last) return;
+  if (!drag.moved) {
+    drag.moved = true;
+    const s = game.marks[drag.start];
+    drag.paint = s === EMPTY ? CROSS : s === CROSS ? EMPTY : null;
+    apply(drag.start);
+  }
+  apply(i);
+  drag.last = i;
+  function apply(j) {
+    if (drag.paint === CROSS && game.marks[j] === EMPTY) game.marks[j] = CROSS;
+    else if (drag.paint === EMPTY && game.marks[j] === CROSS) game.marks[j] = EMPTY;
+  }
+  paint();
+});
+function endDrag(e) {
+  if (!drag || e.pointerId !== drag.id) return;
+  const d = drag;
+  drag = null;
+  if (e.type === 'pointercancel') { game.marks = d.before; paint(); return; }
+  if (d.moved) { commit(d.before); paint(); } else cycle(d.start);
+}
+boardEl.addEventListener('pointerup', endDrag);
+boardEl.addEventListener('pointercancel', endDrag);
+boardEl.addEventListener('click', (e) => {
+  // Keyboard activation (Enter/Space) arrives as a click with no pointer.
+  if (e.detail === 0) {
+    const i = Number(e.target.closest('.cell')?.dataset.i);
+    if (Number.isInteger(i)) cycle(i);
+  }
+});
+boardEl.addEventListener('keydown', (e) => {
+  const i = Number(e.target.closest('.cell')?.dataset.i);
+  if (!Number.isInteger(i)) return;
+  const n = game.puzzle.n;
+  const moves = { ArrowUp: -n, ArrowDown: n, ArrowLeft: -1, ArrowRight: 1 };
+  if (!(e.key in moves)) return;
+  e.preventDefault();
+  let j = i + moves[e.key];
+  if ((e.key === 'ArrowLeft' && i % n === 0) || (e.key === 'ArrowRight' && i % n === n - 1) || j < 0 || j >= n * n) j = i;
+  cells[i].tabIndex = -1;
+  cells[j].tabIndex = 0;
+  cells[j].focus();
+});
+document.addEventListener('keydown', (e) => {
+  if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'z' && !menuDialog.open) { e.preventDefault(); undo(); }
+});
+
+// ---------- Actions ----------
+function undo() {
+  if (!history.length || game.solved) return;
+  game.marks = history.pop();
+  game.hints = game.hints.filter((h) => game.marks[h] === STAR);
+  saveGame();
+  paint();
+}
+$('#undo-button').addEventListener('click', undo);
+$('#clear-button').addEventListener('click', () => {
+  if (game.solved) return;
+  const before = game.marks.slice();
+  game.marks.fill(EMPTY);
+  game.hints = [];
+  commit(before);
+  paint();
+});
+$('#hint-button').addEventListener('click', () => {
+  if (game.solved) return;
+  const sol = new Set(game.puzzle.solution);
+  const before = game.marks.slice();
+  // Take back a wrong star first; otherwise place one right star.
+  const wrong = game.marks.findIndex((m, i) => m === STAR && !sol.has(i));
+  let target;
+  if (wrong >= 0) {
+    game.marks[wrong] = CROSS;
+    target = wrong;
+  } else {
+    const missing = game.puzzle.solution.filter((i) => game.marks[i] !== STAR);
+    if (!missing.length) return;
+    target = missing[Math.floor(Math.random() * missing.length)];
+    game.marks[target] = STAR;
+    game.hints.push(target);
+  }
+  commit(before);
+  paint(target);
+  cells[target].focus({ preventScroll: true });
+});
+
+function win() {
+  stopTimer();
+  game.solved = true;
+  const p = game.puzzle;
+  const s = stats[statKey(p.mode, p.n)] ||= { solved: 0, best: 0, next: game.index + 1 };
+  s.solved++;
+  const clean = game.hints.length === 0;
+  const record = clean && (!s.best || game.elapsed < s.best);
+  if (record) s.best = game.elapsed;
+  saveStats();
+  saveGame();
+  boardEl.classList.add('won');
+  paint();
+  const line = !clean ? `With ${game.hints.length} hint${game.hints.length === 1 ? '' : 's'}.` : record ? (s.solved > 1 ? 'New best.' : 'First one down.') : `Best ${fmt(s.best)}.`;
+  setTimeout(() => {
+    overlay.innerHTML = `<div class="card" role="dialog" aria-labelledby="win-title">
+      <h2 id="win-title">Mutually exclusive.</h2>
+      <p class="big">${fmt(game.elapsed)}</p>
+      <p>${line} ${s.solved} solved at ${MODES[p.mode].name} ${p.n}×${p.n}.</p>
+      <button type="button" class="chip chip-go" id="next-button">Next puzzle</button>
+    </div>`;
+    overlay.hidden = false;
+    $('#next-button').addEventListener('click', () => openGame(p.mode, p.n, { fresh: true }));
+    $('#next-button').focus();
+  }, matchMedia('(prefers-reduced-motion: reduce)').matches ? 0 : 650);
+}
+
+// ---------- Menu ----------
+function renderMenu() {
+  $('#mode-rules').innerHTML = MODE_ORDER.map((m) => {
+    const info = MODES[m];
+    return `<h4>${info.name} <span class="fine">(${info.piece})</span></h4><ul>${info.rules.map((r) => `<li>${r}</li>`).join('')}</ul>`;
+  }).join('');
+  const rows = [];
+  for (const m of MODE_ORDER) {
+    for (const n of MODES[m].sizes) {
+      const s = stats[statKey(m, n)];
+      if (s?.solved) rows.push(`<tr><td>${MODES[m].name} ${n}×${n}</td><td>${s.solved}</td><td>${s.best ? fmt(s.best) : '–'}</td></tr>`);
+    }
+  }
+  $('#stats-table').innerHTML = rows.length ? `<tr><th>Mode</th><th>Solved</th><th>Best</th></tr>${rows.join('')}` : '<tr><td class="fine">Nothing yet. Go place some stars.</td></tr>';
+  $('#auto-cross').checked = !!prefs.autoCross;
+  const theme = store.get('theme') || 'auto';
+  for (const b of document.querySelectorAll('[data-theme-choice]')) b.setAttribute('aria-pressed', String(b.dataset.themeChoice === theme));
+}
+$('#menu-button').addEventListener('click', () => { renderMenu(); menuDialog.showModal(); });
+$('#auto-cross').addEventListener('change', (e) => { prefs.autoCross = e.target.checked; savePrefs(); paint(); });
+$('#skip-button').addEventListener('click', () => {
+  menuDialog.close();
+  openGame(game.puzzle.mode, game.puzzle.n, { fresh: true });
+});
+for (const b of document.querySelectorAll('[data-theme-choice]')) {
+  b.addEventListener('click', () => {
+    const t = b.dataset.themeChoice;
+    store.set('theme', t);
+    if (t === 'auto') delete document.documentElement.dataset.theme;
+    else document.documentElement.dataset.theme = t;
+    const dark = t === 'dark' || (t === 'auto' && matchMedia('(prefers-color-scheme: dark)').matches);
+    document.querySelector('meta[name="theme-color"]').content = dark ? '#131417' : '#ECEDF0';
+    renderMenu();
+  });
+}
+$('#release-id').textContent = RELEASE;
+
+// ---------- Install: always visible in the browser, hidden once installed ----------
+const standalone = matchMedia('(display-mode: standalone)');
+const installButton = $('#install-button');
+let installPrompt = null;
+function updateInstallButton() { installButton.hidden = standalone.matches || navigator.standalone === true; }
+updateInstallButton();
+standalone.addEventListener('change', updateInstallButton);
+window.addEventListener('beforeinstallprompt', (event) => { event.preventDefault(); installPrompt = event; });
+window.addEventListener('appinstalled', () => {
+  installPrompt = null;
+  installButton.hidden = true;
+  if (installDialog.open) installDialog.close();
+});
+installButton.addEventListener('click', async () => {
+  if (installPrompt) {
+    const prompt = installPrompt;
+    installPrompt = null;
+    try { await prompt.prompt(); await prompt.userChoice; return; } catch { /* Fall back to instructions. */ }
+  }
+  installDialog.showModal();
+});
+
+// ---------- Start ----------
+openGame(prefs.mode, sizeFor(prefs.mode));
+setupUpdates({ beforeReload: saveGame });

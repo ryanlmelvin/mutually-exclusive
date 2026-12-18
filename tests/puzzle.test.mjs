@@ -1,0 +1,71 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { MODES, generate, countSolutions, check, attacks, excludedBy, spinOf } from '../docs/puzzle.js';
+
+function connected(n, regions, k) {
+  const cells = regions.flatMap((g, i) => (g === k ? [i] : []));
+  const seen = new Set([cells[0]]);
+  const todo = [cells[0]];
+  while (todo.length) {
+    const x = todo.pop();
+    const r = Math.floor(x / n), c = x % n;
+    for (const [dr, dc] of [[0, 1], [1, 0], [0, -1], [-1, 0]]) {
+      const rr = r + dr, cc = c + dc, y = rr * n + cc;
+      if (rr >= 0 && rr < n && cc >= 0 && cc < n && regions[y] === k && !seen.has(y)) { seen.add(y); todo.push(y); }
+    }
+  }
+  return seen.size === cells.length;
+}
+
+for (const mode of Object.keys(MODES)) {
+  for (const n of MODES[mode].sizes) {
+    test(`${mode} ${n}x${n}: unique, valid, connected regions`, () => {
+      for (const seed of [1, 2, 3]) {
+        const p = generate(mode, n, seed);
+        assert.equal(p.regions.length, n * n);
+        assert.equal(new Set(p.regions).size, n, 'n regions');
+        for (let k = 0; k < n; k++) assert.ok(connected(n, p.regions, k), `region ${k} connected`);
+        assert.equal(countSolutions(p, 3), 1, 'exactly one answer');
+        assert.ok(check(p, p.solution).solved, 'stored answer checks out');
+      }
+    });
+  }
+}
+
+test('generation is deterministic per seed', () => {
+  assert.deepEqual(generate('classic', 7, 42), generate('classic', 7, 42));
+});
+
+test('attack rules', () => {
+  const n = 8, at = (r, c) => r * n + c;
+  assert.ok(attacks('classic', n, at(3, 3), at(4, 4)));
+  assert.ok(!attacks('classic', n, at(3, 3), at(5, 4)));
+  assert.ok(attacks('knight', n, at(3, 3), at(5, 4)));
+  assert.ok(!attacks('knight', n, at(3, 3), at(4, 4)));
+  assert.ok(attacks('queen', n, at(0, 0), at(7, 7)));
+  assert.ok(!attacks('rookie', n, at(0, 0), at(1, 1)));
+  assert.ok(attacks('spin', n, at(2, 2), at(3, 3)));
+  assert.ok(!attacks('spin', n, at(2, 2), at(2, 3)));
+});
+
+test('check flags clashes and solved boards', () => {
+  const p = generate('knight', 6, 5);
+  const [a, ...rest] = p.solution;
+  assert.ok(!check(p, rest).solved, 'missing a star');
+  const r = Math.floor(a / 6), c = a % 6;
+  const sameRow = r * 6 + ((c + 3) % 6);
+  const res = check(p, [a, sameRow]);
+  assert.ok(res.bad.has(a) && res.bad.has(sameRow));
+});
+
+test('spin: one up and one down per row, and opposite spins may share a row', () => {
+  const p = generate('spin', 8, 9);
+  assert.equal(p.solution.length, 16);
+  for (let r = 0; r < 8; r++) {
+    const row = p.solution.filter((s) => Math.floor(s / 8) === r).map((s) => spinOf(8, s)).sort();
+    assert.deepEqual(row, ['down', 'up']);
+  }
+  const ex = excludedBy(p, 0);
+  assert.ok(!ex.includes(1), 'opposite spin next door is fine');
+  assert.ok(ex.includes(2) && ex.includes(9), 'same spin in row, and the diagonal neighbour');
+});
