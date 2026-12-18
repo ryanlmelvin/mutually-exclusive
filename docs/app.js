@@ -1,7 +1,7 @@
 import { MODES, MODE_ORDER, LEVELS, generate, check, excludedBy, nextDeduction, hashSeed, spinOf, pawnOf } from './puzzle.js';
 import { setupUpdates } from './sw-register.js';
 
-const RELEASE = '1.3.0';
+const RELEASE = '1.3.1';
 const KEY = `mutually-exclusive:${new URL('./', document.baseURI).pathname}:`;
 const store = {
   get(k) { try { return localStorage.getItem(KEY + k); } catch { return null; } },
@@ -47,10 +47,16 @@ const levelFor = (mode) => (MODES[mode].levels.includes(prefs.levels[mode]) ? pr
 const statKey = (mode, n, level) => `${mode}:${n}:${level}`;
 const savePrefs = () => store.set('prefs', JSON.stringify(prefs));
 const saveStats = () => store.set('stats', JSON.stringify(stats));
+// The current game is saved whole (puzzle included, so it reopens instantly). Every puzzle
+// you've opened also keeps its own small progress record, so you can flip back to it.
+const progressKey = (mode, n, level, index) => `play:${statKey(mode, n, level)}:${index}`;
 function saveGame() {
   if (!game) return true;
   syncTimer();
-  return store.set(`game:${statKey(game.puzzle.mode, game.puzzle.n, game.level)}`, JSON.stringify(game));
+  const { mode, n } = game.puzzle;
+  const { marks, elapsed, solved, hints, hintCount } = game;
+  store.set(progressKey(mode, n, game.level, game.index), JSON.stringify({ marks: marks.join(''), elapsed, solved, hints, hintCount }));
+  return store.set(`game:${statKey(mode, n, game.level)}`, JSON.stringify(game));
 }
 
 // ---------- Puzzle factory: a module worker, with the main thread as fallback ----------
@@ -96,22 +102,29 @@ function buildPuzzle(mode, n, level, index) {
   job.catch(() => built.delete(key));
   return job;
 }
-function prefetchNext(mode, n, level) {
-  const s = stats[statKey(mode, n, level)];
-  buildPuzzle(mode, n, level, s?.next || 1).catch(() => {});
+function prefetch(mode, n, level, index) {
+  buildPuzzle(mode, n, level, index).catch(() => {});
 }
 
-async function freshGame(mode, n, level) {
-  const s = stats[statKey(mode, n, level)] ||= { solved: 0, best: 0, next: 1 };
-  const index = s.next;
+// Puzzle #index, with whatever progress was saved for it.
+async function loadGame(mode, n, level, index) {
   const puzzle = await buildPuzzle(mode, n, level, index);
-  s.next = Math.max(s.next, index + 1);
-  saveStats();
-  return { puzzle, level, index, marks: new Array(n * n).fill(EMPTY), elapsed: 0, solved: false, hints: [], hintCount: 0 };
+  const g = { puzzle, level, index, marks: new Array(n * n).fill(EMPTY), elapsed: 0, solved: false, hints: [], hintCount: 0 };
+  const saved = store.json(progressKey(mode, n, level, index), null);
+  if (saved && saved.marks?.length === n * n) {
+    g.marks = [...saved.marks].map(Number);
+    g.elapsed = saved.elapsed || 0;
+    g.solved = !!saved.solved;
+    g.hints = saved.hints || [];
+    g.hintCount = saved.hintCount ?? g.hints.length;
+  }
+  return g;
 }
 
 let opening = 0;
-async function openGame(mode, n, level, { fresh = false } = {}) {
+let viewIndex = 0; // the puzzle number being shown or built
+// With no index, reopens the puzzle you were on, or the one after it if that's solved.
+async function openGame(mode, n, level, { index } = {}) {
   stopTimer();
   saveGame();
   const token = ++opening;
@@ -119,8 +132,28 @@ async function openGame(mode, n, level, { fresh = false } = {}) {
   prefs.sizes[mode] = n;
   prefs.levels[mode] = level;
   savePrefs();
-  let g = fresh ? null : store.json(`game:${statKey(mode, n, level)}`, null);
-  if (!g || g.puzzle?.mode !== mode || g.puzzle?.n !== n || g.marks?.length !== n * n || g.solved) {
+  const key = statKey(mode, n, level);
+  const s = stats[key] ||= { solved: 0, best: 0, next: 1 };
+  let g = store.json(`game:${key}`, null);
+  if (g && (g.puzzle?.mode !== mode || g.puzzle?.n !== n || g.marks?.length !== n * n)) g = null;
+  if (g && !store.get(progressKey(mode, n, level, g.index))) {
+    // Saved before per-puzzle progress existed: record it now so flipping back finds it.
+    game = g;
+    saveGame();
+    game = null;
+  }
+  if (index === undefined) {
+    const cur = s.cur ?? (g ? g.index : s.next);
+    const curSolved = g?.index === cur ? g.solved : store.json(progressKey(mode, n, level, cur), null)?.solved;
+    index = curSolved ? cur + 1 : cur;
+  }
+  index = Math.max(1, index);
+  viewIndex = index;
+  s.cur = index;
+  s.next = Math.max(s.next, index + 1);
+  saveStats();
+  if (g?.index !== index) g = null;
+  if (!g) {
     // Lock the old board while the new one is built.
     game = null;
     boardEl.classList.add('stale');
@@ -132,7 +165,7 @@ async function openGame(mode, n, level, { fresh = false } = {}) {
       overlay.hidden = false;
     }, 150);
     try {
-      g = await freshGame(mode, n, level);
+      g = await loadGame(mode, n, level, index);
     } catch {
       clearTimeout(slow);
       if (token !== opening) return;
@@ -147,12 +180,18 @@ async function openGame(mode, n, level, { fresh = false } = {}) {
   history = [];
   saveGame();
   overlay.hidden = true;
-  boardEl.classList.remove('won', 'stale');
+  boardEl.classList.remove('stale');
+  boardEl.classList.toggle('won', game.solved);
   renderChrome();
   buildBoard();
   paint();
   startTimer();
-  prefetchNext(mode, n, level);
+  prefetch(mode, n, level, index + 1);
+}
+function flip(step) {
+  const mode = prefs.mode, n = sizeFor(mode), level = levelFor(mode);
+  if (viewIndex + step < 1) return;
+  openGame(mode, n, level, { index: viewIndex + step });
 }
 
 // ---------- Timer ----------
@@ -220,7 +259,11 @@ function renderChrome(view = { mode: game.puzzle.mode, n: game.puzzle.n, level: 
   activeHint = null;
   renderRule();
   const current = game && game.puzzle.mode === mode && game.puzzle.n === n && game.level === level;
-  $('#puzzle-id').textContent = current ? `#${game.index}` : '';
+  const idEl = $('#puzzle-id');
+  idEl.textContent = `#${current ? game.index : viewIndex}`;
+  idEl.classList.toggle('done', !!(current && game.solved));
+  idEl.title = current && game.solved ? 'Solved' : '';
+  $('#prev-button').disabled = (current ? game.index : viewIndex) <= 1;
   timerEl.textContent = fmt(current ? game.elapsed : 0);
 }
 
@@ -546,6 +589,7 @@ function win() {
   game.solved = true;
   const p = game.puzzle;
   const s = stats[statKey(p.mode, p.n, game.level)] ||= { solved: 0, best: 0, next: game.index + 1 };
+  renderChrome();
   s.solved++;
   const used = game.hintCount ?? game.hints.length;
   const clean = used === 0;
@@ -564,7 +608,7 @@ function win() {
       <button type="button" class="chip chip-go" id="next-button">Next puzzle</button>
     </div>`;
     overlay.hidden = false;
-    $('#next-button').addEventListener('click', () => openGame(p.mode, p.n, game.level, { fresh: true }));
+    $('#next-button').addEventListener('click', () => openGame(p.mode, p.n, game.level, { index: game.index + 1 }));
     $('#next-button').focus();
   }, matchMedia('(prefers-reduced-motion: reduce)').matches ? 0 : 650);
 }
@@ -591,11 +635,8 @@ function renderMenu() {
 }
 $('#menu-button').addEventListener('click', () => { renderMenu(); menuDialog.showModal(); });
 $('#auto-cross').addEventListener('change', (e) => { prefs.autoCross = e.target.checked; savePrefs(); paint(); });
-$('#skip-button').addEventListener('click', () => {
-  menuDialog.close();
-  if (!game) return;
-  openGame(game.puzzle.mode, game.puzzle.n, game.level, { fresh: true });
-});
+$('#prev-button').addEventListener('click', () => flip(-1));
+$('#next-puzzle-button').addEventListener('click', () => flip(1));
 for (const b of document.querySelectorAll('[data-theme-choice]')) {
   b.addEventListener('click', () => {
     const t = b.dataset.themeChoice;

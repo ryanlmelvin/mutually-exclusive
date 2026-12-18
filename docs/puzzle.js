@@ -41,7 +41,7 @@ export const MODES = {
     ],
   },
 };
-export const MODE_ORDER = ['classic', 'knight', 'queen', 'spin', 'pawns', 'rookie'];
+export const MODE_ORDER = ['classic', 'knight', 'queen', 'pawns', 'rookie', 'spin'];
 
 // ---------- RNG (mulberry32), seeded so puzzles are reproducible ----------
 export function rng(seed) {

@@ -99,6 +99,11 @@ a { color: var(--go-text); text-underline-offset: 3px; }
 .info .chip { min-height: 34px; }
 .sizes { display: flex; gap: 4px; }
 .sizes .chip { min-width: 44px; padding: 0 8px; font-variant-numeric: tabular-nums; }
+.flip { display: flex; align-items: center; gap: 2px; }
+.flip .chip.icon { width: 34px; }
+.puzzle-id { min-width: 34px; text-align: center; font-size: 13px; color: var(--ink-soft); font-variant-numeric: tabular-nums; }
+.puzzle-id.done { color: var(--win); font-weight: 600; }
+.puzzle-id.done::after { content: " ✓"; }
 .meta { font-size: 13px; color: var(--ink-soft); white-space: nowrap; }
 .meta b { color: var(--ink); font-size: 17px; font-variant-numeric: tabular-nums; margin-left: 6px; }
 .rule { margin: 6px 2px 8px; font-size: 14px; line-height: 1.35; color: var(--ink-soft); min-height: 2.7em; }
@@ -175,7 +180,6 @@ dialog ul { margin: 2px 0; padding-left: 20px; }
 .fine { font-size: 13px; color: var(--ink-soft); }
 .toggle { display: flex; gap: 10px; align-items: flex-start; font-size: 15px; line-height: 1.4; padding: 4px 0; }
 .toggle input { width: 20px; height: 20px; margin: 1px 0 0; flex: none; accent-color: var(--go); }
-.menu-actions { margin: 12px 0 4px; }
 #menu-update { padding: 10px 0; border-top: 1px solid var(--line); border-bottom: 1px solid var(--line); margin: 8px 0; }
 #menu-update p { margin: 0 0 6px; }
 details { border-top: 1px solid var(--line); padding: 8px 0; }
