@@ -46,6 +46,10 @@ test('attack rules', () => {
   assert.ok(attacks('knight', n, at(3, 3), at(5, 4)));
   assert.ok(!attacks('knight', n, at(3, 3), at(4, 4)));
   assert.ok(attacks('queen', n, at(0, 0), at(7, 7)));
+  assert.ok(attacks('elbow', n, at(3, 3), at(4, 4)));
+  assert.ok(attacks('elbow', n, at(3, 3), at(5, 4)));
+  assert.ok(!attacks('elbow', n, at(3, 3), at(4, 6)));
+  assert.ok(!attacks('elbow', n, at(3, 3), at(5, 5)));
   assert.ok(!attacks('rookie', n, at(0, 0), at(1, 1)));
   assert.ok(attacks('spin', n, at(2, 2), at(3, 3)));
   assert.ok(!attacks('spin', n, at(2, 2), at(2, 3)));

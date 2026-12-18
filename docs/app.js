@@ -1,7 +1,7 @@
 import { MODES, MODE_ORDER, LEVELS, generate, check, excludedBy, nextDeduction, hashSeed, spinOf, pawnOf } from './puzzle.js';
 import { setupUpdates } from './sw-register.js';
 
-const RELEASE = '1.2.0';
+const RELEASE = '1.3.0';
 const KEY = `mutually-exclusive:${new URL('./', document.baseURI).pathname}:`;
 const store = {
   get(k) { try { return localStorage.getItem(KEY + k); } catch { return null; } },

@@ -31,6 +31,10 @@ export const MODES = {
       'Two stars with the same spin can\'t touch. Opposite spins can.',
     ],
   },
+  elbow: {
+    name: 'Elbow Room', piece: 'King + Knight', sizes: [7, 8, 9, 10], defaultSize: 8, levels: ['Easy', 'Medium', 'Hard'],
+    rules: ['One star in every row, column and region.', 'Stars can\'t touch, not even at the corners, and can\'t be a knight\'s move apart either.'],
+  },
   pawns: {
     name: 'Pawn Shop', piece: 'Pawns', sizes: [6, 7, 8], defaultSize: 7, levels: ['Easy', 'Medium', 'Hard'], ranks: true,
     rules: [
@@ -39,7 +43,7 @@ export const MODES = {
     ],
   },
 };
-export const MODE_ORDER = ['classic', 'knight', 'queen', 'spin', 'pawns', 'rookie'];
+export const MODE_ORDER = ['classic', 'knight', 'queen', 'elbow', 'spin', 'pawns', 'rookie'];
 
 // ---------- RNG (mulberry32), seeded so puzzles are reproducible ----------
 export function rng(seed) {
@@ -76,6 +80,7 @@ export function attacks(mode, n, a, b) {
   switch (mode) {
     case 'classic': return dr <= 1 && dc <= 1;
     case 'knight': return (dr === 1 && dc === 2) || (dr === 2 && dc === 1);
+    case 'elbow': return (dr <= 1 && dc <= 1) || (dr === 1 && dc === 2) || (dr === 2 && dc === 1);
     case 'queen': return dr === dc;
     case 'spin': return dr === 1 && dc === 1; // diagonal neighbours always share a spin
     case 'pawns': {
