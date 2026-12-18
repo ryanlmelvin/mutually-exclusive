@@ -2,7 +2,7 @@ import { MODES, MODE_ORDER, LEVELS, generate, check, excludedBy, nextDeduction, 
 import { setupUpdates } from './sw-register.js';
 import { startTour } from './tour.js';
 
-const RELEASE = '1.5.0';
+const RELEASE = '1.5.1';
 const KEY = `mutually-exclusive:${new URL('./', document.baseURI).pathname}:`;
 const store = {
   get(k) { try { return localStorage.getItem(KEY + k); } catch { return null; } },
@@ -635,11 +635,13 @@ function linkedPuzzle() {
   if (!mode || !MODES[mode].sizes.includes(n) || !MODES[mode].levels.includes(level) || index < 1) return null;
   return { mode, n, level, index };
 }
+// The link goes inside the text rather than in share()'s url field: many share targets
+// (Copy, Messages on macOS) keep only the url when both are given, dropping the result.
 async function share(text, url, button) {
-  if (navigator.share) {
-    try { await navigator.share({ text, url }); return; } catch (err) { if (err.name === 'AbortError') return; }
-  }
   const all = `${text}\n${url}`;
+  if (navigator.share) {
+    try { await navigator.share({ text: all }); return; } catch (err) { if (err.name === 'AbortError') return; }
+  }
   let ok = false;
   try { await navigator.clipboard.writeText(all); ok = true; } catch {
     const area = Object.assign(document.createElement('textarea'), { value: all });
