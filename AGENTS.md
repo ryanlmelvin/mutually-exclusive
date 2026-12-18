@@ -70,6 +70,9 @@ HOST=192.168.1.42 npm start   # reachable from a phone on the same Wi-Fi
   prefixed `mutually-exclusive:<path>:`). The ‹ › arrows flip between puzzle numbers: `game:<mode:n:level>`
   holds the current game whole, `play:<mode:n:level>:<index>` keeps each opened puzzle's
   progress (marks, time, solved), and stats track `cur` (puzzle on screen) and `next`.
+- `docs/tour.js`: the first-run tour (six cards that outline real UI parts). Runs once when
+  there are no saved prefs (that first visit also starts on Rook), and from the menu's
+  "Show the tour". Done is stored as `toured`.
 - `docs/sw.js` + `docs/sw-register.js`: offline cache and the "Update now" flow, shared with
   Proof of Stack. `docs/update.html` is the independent recovery page.
 

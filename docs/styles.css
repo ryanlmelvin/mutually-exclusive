@@ -195,3 +195,13 @@ table.stats th { font-weight: 600; color: var(--ink-soft); }
   .brand span { display: none; }
   .chip { padding: 0 9px; }
 }
+
+/* First-run tour */
+.tour { position: fixed; inset: 0; z-index: 50; }
+.tour-spot { position: fixed; border-radius: 12px; box-shadow: 0 0 0 9999px rgba(17, 19, 24, 0.6); outline: 3px solid var(--go); outline-offset: 0; pointer-events: none; transition: all 0.2s ease; }
+.tour-card { position: fixed; left: 50%; transform: translateX(-50%); width: min(340px, calc(100% - 24px)); background: var(--well); border-radius: 12px; padding: 14px 16px 12px; box-shadow: 0 8px 30px rgba(0, 0, 0, 0.3); transition: top 0.2s ease; }
+.tour-card h2 { margin: 0 0 4px; font-size: 19px; }
+.tour-text { margin: 0; line-height: 1.4; color: var(--ink-soft); }
+.tour-step { margin: 0 0 2px; font-size: 12px; color: var(--ink-soft); }
+.tour-buttons { display: flex; justify-content: flex-end; gap: 8px; margin-top: 12px; }
+@media (prefers-reduced-motion: reduce) { .tour-spot, .tour-card { transition: none; } }
