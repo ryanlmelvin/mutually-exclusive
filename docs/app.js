@@ -2,7 +2,7 @@ import { MODES, MODE_ORDER, LEVELS, generate, check, excludedBy, nextDeduction, 
 import { setupUpdates } from './sw-register.js';
 import { startTour } from './tour.js';
 
-const RELEASE = '1.4.1';
+const RELEASE = '1.5.0';
 const KEY = `mutually-exclusive:${new URL('./', document.baseURI).pathname}:`;
 const store = {
   get(k) { try { return localStorage.getItem(KEY + k); } catch { return null; } },
@@ -351,6 +351,8 @@ function paint(popCell = -1) {
   $('#clear-button').disabled = game.solved || game.marks.every((x) => x === EMPTY);
   const hintButton = $('#hint-button');
   hintButton.disabled = game.solved;
+  hintButton.hidden = game.solved;
+  $('#share-button').hidden = !game.solved;
   hintButton.textContent = activeHint ? 'Do it' : 'Hint';
   hintButton.classList.toggle('chip-go', !!activeHint);
   if (result.solved && !game.solved) win();
@@ -608,12 +610,95 @@ function win() {
       <h2 id="win-title">Mutually exclusive.</h2>
       <p class="big">${fmt(game.elapsed)}</p>
       <p>${line} ${s.solved} solved at ${MODES[p.mode].name} ${p.n}×${p.n}, ${game.level.toLowerCase()}.</p>
-      <button type="button" class="chip chip-go" id="next-button">Next puzzle</button>
+      <div class="card-buttons">
+        <button type="button" class="chip" id="share-win-button">Share</button>
+        <button type="button" class="chip chip-go" id="next-button">Next puzzle</button>
+      </div>
     </div>`;
     overlay.hidden = false;
+    $('#share-win-button').addEventListener('click', (e) => sharePuzzle(e.currentTarget));
     $('#next-button').addEventListener('click', () => openGame(p.mode, p.n, game.level, { index: game.index + 1 }));
     $('#next-button').focus();
   }, matchMedia('(prefers-reduced-motion: reduce)').matches ? 0 : 650);
+}
+
+// ---------- Sharing ----------
+// Links name a puzzle by mode, size, level and number: ?p=king-7-medium-5.
+const SLUG = { rookie: 'rook', classic: 'king', knight: 'knight', queen: 'queen', pawns: 'pawns', spin: 'spin' };
+const appUrl = () => new URL('./', document.baseURI).href;
+const puzzleUrl = (mode, n, level, index) => `${appUrl()}?p=${SLUG[mode]}-${n}-${level.toLowerCase()}-${index}`;
+function linkedPuzzle() {
+  const m = /^([a-z]+)-(\d+)-(easy|medium|hard)-(\d+)$/.exec(new URLSearchParams(location.search).get('p') || '');
+  if (!m) return null;
+  const mode = Object.keys(SLUG).find((k) => SLUG[k] === m[1]);
+  const n = Number(m[2]), level = cap(m[3]), index = Number(m[4]);
+  if (!mode || !MODES[mode].sizes.includes(n) || !MODES[mode].levels.includes(level) || index < 1) return null;
+  return { mode, n, level, index };
+}
+async function share(text, url, button) {
+  if (navigator.share) {
+    try { await navigator.share({ text, url }); return; } catch (err) { if (err.name === 'AbortError') return; }
+  }
+  const all = `${text}\n${url}`;
+  let ok = false;
+  try { await navigator.clipboard.writeText(all); ok = true; } catch {
+    const area = Object.assign(document.createElement('textarea'), { value: all });
+    document.body.append(area);
+    area.select();
+    try { ok = document.execCommand('copy'); } catch { ok = false; }
+    area.remove();
+  }
+  if (button) {
+    const label = button.textContent;
+    button.textContent = ok ? 'Copied' : 'Couldn\'t copy';
+    setTimeout(() => { button.textContent = label; }, 1600);
+  }
+}
+function sharePuzzle(button) {
+  if (!game?.solved) return;
+  const { mode, n } = game.puzzle;
+  const used = game.hintCount ?? game.hints.length;
+  const how = used ? `with ${used} hint${used === 1 ? '' : 's'}` : 'with no hints';
+  const text = `Mutually Exclusive: ${MODES[mode].name} ${n}×${n} ${game.level} #${game.index}\nSolved in ${fmt(game.elapsed)} ${how}. Your turn:`;
+  share(text, puzzleUrl(mode, n, game.level, game.index), button);
+}
+// Solved counts come from stats (all time). Times come from per-puzzle saves, which only
+// exist for puzzles played since release 1.3.1.
+const TIME_BUCKETS = [[60e3, '<1m'], [180e3, '1–3m'], [600e3, '3–10m'], [Infinity, '10m+']];
+function solvedTimes() {
+  const times = [];
+  const prefix = `${KEY}play:`;
+  try {
+    for (let i = 0; i < localStorage.length; i++) {
+      const k = localStorage.key(i);
+      if (!k?.startsWith(prefix)) continue;
+      const g = JSON.parse(localStorage.getItem(k));
+      if (g?.solved && g.elapsed > 0) times.push(g.elapsed);
+    }
+  } catch { /* storage unavailable */ }
+  return times;
+}
+function statsText() {
+  const perMode = [];
+  let total = 0;
+  for (const m of MODE_ORDER) {
+    let count = 0;
+    for (const key of Object.keys(stats)) if (key.startsWith(`${m}:`)) count += stats[key].solved || 0;
+    if (count) perMode.push(`${MODES[m].name} ${count}`);
+    total += count;
+  }
+  if (!total) return null;
+  const lines = ['Mutually Exclusive', `${total} puzzle${total === 1 ? '' : 's'} solved`, perMode.join(' · ')];
+  const times = solvedTimes();
+  if (times.length) {
+    const counts = TIME_BUCKETS.map(([max], i) => times.filter((t) => t < max && (i === 0 || t >= TIME_BUCKETS[i - 1][0])).length);
+    const top = Math.max(...counts);
+    const bars = counts.map((c) => (c ? '▁▂▃▄▅▆▇█'[Math.round((c / top) * 7)] : ' ')).join('');
+    const sorted = times.slice().sort((a, b) => a - b);
+    lines.push(`Times ${bars}  median ${fmt(sorted[Math.floor(sorted.length / 2)])}`);
+    lines.push(TIME_BUCKETS.map(([, label], i) => `${label} ${counts[i]}`).join(' · '));
+  }
+  return lines.join('\n');
 }
 
 // ---------- Menu ----------
@@ -631,6 +716,7 @@ function renderMenu() {
       }
     }
   }
+  $('#share-stats-button').hidden = !rows.length;
   $('#stats-table').innerHTML = rows.length ? `<tr><th>Mode</th><th>Solved</th><th>Best</th></tr>${rows.join('')}` : '<tr><td class="fine">Nothing yet. Go place some stars.</td></tr>';
   $('#auto-cross').checked = !!prefs.autoCross;
   const theme = store.get('theme') || 'auto';
@@ -639,6 +725,8 @@ function renderMenu() {
 $('#menu-button').addEventListener('click', () => { renderMenu(); menuDialog.showModal(); });
 $('#auto-cross').addEventListener('change', (e) => { prefs.autoCross = e.target.checked; savePrefs(); paint(); });
 $('#prev-button').addEventListener('click', () => flip(-1));
+$('#share-button').addEventListener('click', (e) => sharePuzzle(e.currentTarget));
+$('#share-stats-button').addEventListener('click', (e) => { const text = statsText(); if (text) share(text, appUrl(), e.currentTarget); });
 $('#next-puzzle-button').addEventListener('click', () => flip(1));
 for (const b of document.querySelectorAll('[data-theme-choice]')) {
   b.addEventListener('click', () => {
@@ -682,5 +770,11 @@ function tour() {
   startTour({ onEnd: () => { store.set('toured', '1'); startTimer(); } });
 }
 $('#tour-button').addEventListener('click', tour);
-openGame(prefs.mode, sizeFor(prefs.mode), levelFor(prefs.mode)).then(() => { if (firstRun && game) tour(); });
+// A shared link opens that exact puzzle, then the address goes back to plain.
+const linked = linkedPuzzle();
+if (location.search) window.history.replaceState(null, '', location.pathname + location.hash);
+const start = linked
+  ? openGame(linked.mode, linked.n, linked.level, { index: linked.index })
+  : openGame(prefs.mode, sizeFor(prefs.mode), levelFor(prefs.mode));
+start.then(() => { if (firstRun && game) tour(); });
 setupUpdates({ beforeReload: saveGame });

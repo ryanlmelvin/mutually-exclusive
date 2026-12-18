@@ -163,6 +163,8 @@ a { color: var(--go-text); text-underline-offset: 3px; }
 .card p { margin: 6px 0; line-height: 1.4; color: var(--ink-soft); }
 .card .big { font-size: 34px; font-weight: 700; color: var(--ink); font-variant-numeric: tabular-nums; }
 .card .chip { min-height: 46px; padding: 0 22px; font-size: 16px; margin-top: 10px; }
+.card-buttons { display: flex; justify-content: center; gap: 8px; flex-wrap: wrap; }
+#share-stats-button { margin-top: 8px; }
 
 dialog {
   width: min(92vw, 420px); max-height: 86dvh; overflow: auto; border: 0; border-radius: 12px;
