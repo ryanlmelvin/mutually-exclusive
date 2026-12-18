@@ -1,7 +1,8 @@
 import { MODES, MODE_ORDER, LEVELS, generate, check, excludedBy, nextDeduction, hashSeed, spinOf, pawnOf } from './puzzle.js';
 import { setupUpdates } from './sw-register.js';
+import { startTour } from './tour.js';
 
-const RELEASE = '1.3.2';
+const RELEASE = '1.4.0';
 const KEY = `mutually-exclusive:${new URL('./', document.baseURI).pathname}:`;
 const store = {
   get(k) { try { return localStorage.getItem(KEY + k); } catch { return null; } },
@@ -35,7 +36,9 @@ const SVG = {
 const GLYPH = { classic: 'king', knight: 'knight', queen: 'queen', rookie: 'rook' };
 
 // ---------- Saved state ----------
-let prefs = { mode: 'classic', sizes: {}, levels: {}, autoCross: false, ...store.json('prefs', {}) };
+// A first visit starts on Rook, the gentlest mode, and gets the tour.
+const firstRun = store.get('prefs') === null && store.get('toured') === null;
+let prefs = { mode: firstRun ? 'rookie' : 'classic', sizes: {}, levels: {}, autoCross: false, ...store.json('prefs', {}) };
 prefs.levels ||= {};
 if (!MODES[prefs.mode]) prefs.mode = 'classic';
 let stats = store.json('stats', {}); // `${mode}:${n}:${level}` -> { solved, best, next }
@@ -673,5 +676,11 @@ installButton.addEventListener('click', async () => {
 });
 
 // ---------- Start ----------
-openGame(prefs.mode, sizeFor(prefs.mode), levelFor(prefs.mode));
+function tour() {
+  if (menuDialog.open) menuDialog.close();
+  stopTimer();
+  startTour({ onEnd: () => { store.set('toured', '1'); startTimer(); } });
+}
+$('#tour-button').addEventListener('click', tour);
+openGame(prefs.mode, sizeFor(prefs.mode), levelFor(prefs.mode)).then(() => { if (firstRun && game) tour(); });
 setupUpdates({ beforeReload: saveGame });
