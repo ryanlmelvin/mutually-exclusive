@@ -6,20 +6,23 @@ Mutually Exclusive is an endless, generated logic-puzzle PWA in the star-battle 
 Every mode is "exactly one star per row, column and region" plus a spacing rule set by a
 chess piece or a physics joke. Every generated board has exactly one answer.
 
-Modes (`MODES` in `docs/puzzle.js`):
-- Classic (King): stars can't touch, diagonals included.
-- Knight Shift (Knight): no two stars a knight's move apart.
-- Royal Pain (Queen): no two stars on a shared diagonal.
-- Spin Class (Fermion): squares alternate spin up and down. Each row, column and region needs
+Modes (`MODES` in `docs/puzzle.js`, shown name then internal key). Each mode is named after its
+piece and draws that piece on the board instead of a star (`SVG`/`GLYPH` in `app.js`); the
+text says "king", "queens" etc. via each mode's `one`/`many`. Spin Class keeps its name and
+places spin-up/spin-down arrows. Internal keys stay as they were so saves and stats carry over.
+- King (`classic`): stars can't touch, diagonals included.
+- Knight (`knight`): no two stars a knight's move apart.
+- Queen (`queen`): no two stars on a shared diagonal.
+- Spin Class (`spin`, Fermion): squares alternate spin up and down. Each row, column and region needs
   one up star and one down star, and same-spin stars can't touch (only diagonal neighbours
   share a spin). Only even sizes work: on odd boards the parities can't balance, and 6×6 has
   no valid placement at all.
-- Pawn Shop (Pawns): even rows hold white pawns (attack diagonally up), odd rows black (attack
+- Pawns (`pawns`): even rows hold white pawns (attack diagonally up), odd rows black (attack
   diagonally down). Diagonal neighbours clash unless the upper one is white.
-- Rookie (Rook): rows, columns and regions only. The tutorial.
+- Rook (`rookie`): rows, columns and regions only. The tutorial.
 
 Each mode lists the `sizes` and `levels` (Easy, Medium, Hard) it offers. Combinations that are
-rare for the generator (Royal Pain Easy, Royal Pain 10×10, Rookie above Easy) are left out so
+rare for the generator (Queen Easy, Queen 10×10, Rook above Easy) are left out so
 a board never takes more than a second or two.
 
 Design decisions already made with the user:
@@ -29,7 +32,7 @@ Design decisions already made with the user:
 - Plain pawns are identical to King once rows and columns are in, hence coloured pawns.
 
 Visual rule: region fills are the only decorative colour. Blue = selected/primary action,
-red = conflict, green = solved. Short punny labels, never walls of text. Don't name or imitate
+red = conflict, green = solved. Short labels, never walls of text. Don't name or imitate
 any existing puzzle product.
 
 Static site, no build, no dependencies. Vanilla ES modules in `docs/`, published by GitHub

@@ -1,7 +1,7 @@
 import { MODES, MODE_ORDER, LEVELS, generate, check, excludedBy, nextDeduction, hashSeed, spinOf, pawnOf } from './puzzle.js';
 import { setupUpdates } from './sw-register.js';
 
-const RELEASE = '1.2.0';
+const RELEASE = '1.3.0';
 const KEY = `mutually-exclusive:${new URL('./', document.baseURI).pathname}:`;
 const store = {
   get(k) { try { return localStorage.getItem(KEY + k); } catch { return null; } },
@@ -10,6 +10,7 @@ const store = {
 };
 
 const $ = (sel) => document.querySelector(sel);
+const cap = (s) => s[0].toUpperCase() + s.slice(1);
 const boardEl = $('#board');
 const linesEl = $('#lines');
 const overlay = $('#overlay');
@@ -19,7 +20,10 @@ const timerEl = $('#timer');
 
 const EMPTY = 0, CROSS = 1, STAR = 2;
 const SVG = {
-  star: '<svg class="star" viewBox="0 0 24 24"><path d="M12 2.5l2.8 6.1 6.7.7-5 4.5 1.4 6.6L12 17l-5.9 3.4 1.4-6.6-5-4.5 6.7-.7z"/></svg>',
+  king: '<svg class="star king" viewBox="0 0 24 24"><path d="M11 1.5h2v2h2v2h-2v1.8c2 .3 3.5 1.7 3.5 3.6 0 1.6-.9 2.8-1.9 3.8L15.8 18H8.2l1.2-3.3c-1-1-1.9-2.2-1.9-3.8 0-1.9 1.5-3.3 3.5-3.6V5.5H9v-2h2zM6.6 19h10.8v2.4H6.6z"/></svg>',
+  queen: '<svg class="star queen" viewBox="0 0 24 24"><path d="M12 2.6a1.5 1.5 0 1 1 0 3 1.5 1.5 0 0 1 0-3zM6.8 3.6a1.5 1.5 0 1 1 0 3 1.5 1.5 0 0 1 0-3zM17.2 3.6a1.5 1.5 0 1 1 0 3 1.5 1.5 0 0 1 0-3zM2.6 6a1.5 1.5 0 1 1 0 3 1.5 1.5 0 0 1 0-3zM21.4 6a1.5 1.5 0 1 1 0 3 1.5 1.5 0 0 1 0-3zM3 8.6l4 5.4.2-7.3 3 6.3L12 6l1.8 7 3-6.3.2 7.3 4-5.4L18.6 18H5.4zM5.4 19h13.2v2.4H5.4z"/></svg>',
+  rook: '<svg class="star rook" viewBox="0 0 24 24"><path d="M5.5 2.5h3V5h2V2.5h3V5h2V2.5h3v5.2l-2.3 2V16l1.6 2H6.2l1.6-2V9.7L5.5 7.7zM5 19h14v2.4H5z"/></svg>',
+  knight: '<svg class="star knight" viewBox="0 0 24 24"><path fill-rule="evenodd" d="M8.2 18c.3-2.8 2.4-4.6 2.8-7.2l-2.6 1.6-2.1 1c-1.2.4-2.4-.6-2-1.8l.6-1.6 3.4-4.6.3-3.1 2.1 2.2c4.4.2 7.6 3.6 7.6 8.8 0 1.7-.4 3.4-.9 4.7zM6.6 19h10.8v2.4H6.6zM9 6.6a.9.9 0 1 0 0 1.8.9.9 0 0 0 0-1.8z"/></svg>',
   up: '<svg class="star" viewBox="0 0 24 24"><path d="M12 2 21 13h-5.5v9h-7v-9H3z"/></svg>',
   down: '<svg class="star" viewBox="0 0 24 24"><path d="M12 22 3 11h5.5V2h7v9H21z"/></svg>',
   cross: '<svg class="cross" viewBox="0 0 10 10"><path d="M1 1l8 8M9 1 1 9"/></svg>',
@@ -27,6 +31,8 @@ const SVG = {
   white: '<svg class="star pawn white" viewBox="0 0 24 24"><path d="M12 2.8a3.4 3.4 0 0 0-2 6.2L8.6 10.6h6.8L14 9a3.4 3.4 0 0 0-2-6.2zM9.6 12h4.8l1.1 5.8h-7zM6.6 19h10.8v2.4H6.6z"/></svg>',
   black: '<svg class="star pawn" viewBox="0 0 24 24"><path d="M12 2.8a3.4 3.4 0 0 0-2 6.2L8.6 10.6h6.8L14 9a3.4 3.4 0 0 0-2-6.2zM9.6 12h4.8l1.1 5.8h-7zM6.6 19h10.8v2.4H6.6z"/></svg>',
 };
+// What each mode places (Spin Class and Pawns depend on the square).
+const GLYPH = { classic: 'king', knight: 'knight', queen: 'queen', rookie: 'rook' };
 
 // ---------- Saved state ----------
 let prefs = { mode: 'classic', sizes: {}, levels: {}, autoCross: false, ...store.json('prefs', {}) };
@@ -269,7 +275,7 @@ function paint(popCell = -1) {
   if (prefs.autoCross) for (const s of stars) for (const x of excludedBy(p, s)) dotted.add(x);
   const spin = !!MODES[mode].spin;
   const ranks = !!MODES[mode].ranks;
-  const glyph = (i) => (spin ? spinOf(n, i) : ranks ? pawnOf(n, i) : 'star');
+  const glyph = (i) => (spin ? spinOf(n, i) : ranks ? pawnOf(n, i) : GLYPH[mode]);
   for (let i = 0; i < n * n; i++) {
     const el = cells[i];
     const m = game.marks[i];
@@ -285,7 +291,7 @@ function paint(popCell = -1) {
     el.classList.toggle('target-x', out.has(i));
     el.classList.toggle('target-star', i === place);
     const r = Math.floor(i / n) + 1, c = (i % n) + 1;
-    const what = state === 'star' ? (spin ? `spin ${spinOf(n, i)} star` : ranks ? `${pawnOf(n, i)} pawn` : 'star') : state === 'cross' ? 'crossed out' : 'empty';
+    const what = state === 'star' ? (spin ? `spin ${spinOf(n, i)} particle` : ranks ? `${pawnOf(n, i)} pawn` : MODES[mode].one) : state === 'cross' ? 'crossed out' : 'empty';
     el.setAttribute('aria-label', `Row ${r}, column ${c}, ${what}${result.bad.has(i) ? ', conflict' : ''}`);
   }
   // Attack lines make knight and long-diagonal clashes visible.
@@ -294,7 +300,7 @@ function paint(popCell = -1) {
     return `<line x1="${x1}" y1="${y1}" x2="${x2}" y2="${y2}"/>`;
   }).join('');
   const need = spin ? 2 * n : n;
-  $('#count').innerHTML = `Stars <b>${stars.length}/${need}</b>`;
+  $('#count').innerHTML = `${cap(MODES[mode].many)} <b>${stars.length}/${need}</b>`;
   $('#undo-button').disabled = !history.length || game.solved;
   $('#clear-button').disabled = game.solved || game.marks.every((x) => x === EMPTY);
   const hintButton = $('#hint-button');
@@ -427,6 +433,7 @@ const where = (i) => `row ${Math.floor(i / game.puzzle.n) + 1}, column ${(i % ga
 
 function findHint() {
   const p = game.puzzle;
+  const word = MODES[p.mode];
   const sol = new Set(p.solution);
   const stars = starsOf(game.marks);
   const crosses = [];
@@ -434,7 +441,7 @@ function findHint() {
   const wrongStars = stars.filter((s) => !sol.has(s));
   if (check(p, stars).bad.size) {
     return {
-      text: 'Some of your stars clash (shown in red). The hint takes away the ones that don\'t belong.',
+      text: `Some of your ${word.many} clash (shown in red). The hint takes away the ones that don't belong.`,
       focus: wrongStars, eliminate: wrongStars,
       apply: () => { for (const s of wrongStars) game.marks[s] = CROSS; },
     };
@@ -442,7 +449,7 @@ function findHint() {
   if (wrongStars.length) {
     const s = wrongStars[0];
     return {
-      text: `The star at ${where(s)} isn't part of the answer, so it's in the way of the right ones.`,
+      text: `The ${word.one} at ${where(s)} isn't part of the answer, so it's in the way of the right ones.`,
       focus: [s], eliminate: [s],
       apply: () => { game.marks[s] = CROSS; },
     };
@@ -460,7 +467,7 @@ function findHint() {
       const more = excludedBy(p, s).filter((x) => game.marks[x] === EMPTY);
       if (more.length) {
         return {
-          text: `Your star at ${where(s)} already rules out the red square${more.length === 1 ? '' : 's'}.`,
+          text: `Your ${word.one} at ${where(s)} already rules out the red square${more.length === 1 ? '' : 's'}.`,
           focus: [s], eliminate: more,
           apply: () => { for (const x of more) game.marks[x] = CROSS; },
         };
@@ -488,7 +495,7 @@ function findHint() {
   if (!missing.length) return null;
   const t = missing[0];
   return {
-    text: 'Here\'s a star that belongs to the answer.', focus: [], place: t,
+    text: `Here's a ${word.one} that belongs to the answer.`, focus: [], place: t,
     apply: () => { game.marks[t] = STAR; game.hints.push(t); },
   };
 }
@@ -503,7 +510,7 @@ function renderRule() {
     rule.classList.add('hinting');
   } else {
     const info = MODES[prefs.mode];
-    rule.innerHTML = `<b>${info.piece}.</b> ${info.rules.join(' ')}`;
+    rule.innerHTML = `${info.piece ? `<b>${info.piece}.</b> ` : ''}${info.rules.join(' ')}`;
     rule.classList.remove('hinting');
   }
 }
@@ -566,7 +573,7 @@ function win() {
 function renderMenu() {
   $('#mode-rules').innerHTML = MODE_ORDER.map((m) => {
     const info = MODES[m];
-    return `<h4>${info.name} <span class="fine">(${info.piece})</span></h4><ul>${info.rules.map((r) => `<li>${r}</li>`).join('')}</ul>`;
+    return `<h4>${info.name}${info.piece ? ` <span class="fine">(${info.piece})</span>` : ''}</h4><ul>${info.rules.map((r) => `<li>${r}</li>`).join('')}</ul>`;
   }).join('');
   const rows = [];
   for (const m of MODE_ORDER) {

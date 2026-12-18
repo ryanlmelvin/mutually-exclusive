@@ -6,35 +6,37 @@
 //   one spin-up star and one spin-down star per row, column and region);
 // - the attack rule is the mode's chess piece (rows and columns already cover the rook).
 
+// `one`/`many` name what the player places. `piece` is shown beside the rules only when the
+// mode's name isn't already the piece.
 export const MODES = {
   rookie: {
-    name: 'Rookie', piece: 'Rook', sizes: [5, 6], defaultSize: 5, levels: ['Easy'],
-    rules: ['One star in every row, column and region.', 'That\'s it. Stars may touch.'],
+    name: 'Rook', one: 'rook', many: 'rooks', sizes: [5, 6], defaultSize: 5, levels: ['Easy'],
+    rules: ['One rook in every row, column and region.', 'That\'s it. Rooks may touch.'],
   },
   classic: {
-    name: 'Classic', piece: 'King', sizes: [6, 7, 8, 9], defaultSize: 7, levels: ['Easy', 'Medium', 'Hard'],
-    rules: ['One star in every row, column and region.', 'Stars can\'t touch, not even at the corners.'],
+    name: 'King', one: 'king', many: 'kings', sizes: [6, 7, 8, 9], defaultSize: 7, levels: ['Easy', 'Medium', 'Hard'],
+    rules: ['One king in every row, column and region.', 'Kings can\'t touch, not even at the corners.'],
   },
   knight: {
-    name: 'Knight Shift', piece: 'Knight', sizes: [6, 7, 8], defaultSize: 7, levels: ['Easy', 'Medium', 'Hard'],
-    rules: ['One star in every row, column and region.', 'No two stars a knight\'s move apart (an L: two one way, one across). Touching is fine.'],
+    name: 'Knight', one: 'knight', many: 'knights', sizes: [6, 7, 8], defaultSize: 7, levels: ['Easy', 'Medium', 'Hard'],
+    rules: ['One knight in every row, column and region.', 'No two knights a knight\'s move apart (an L: two one way, one across). Touching is fine.'],
   },
   queen: {
-    name: 'Royal Pain', piece: 'Queen', sizes: [8, 9], defaultSize: 8, levels: ['Medium', 'Hard'],
-    rules: ['One star in every row, column and region.', 'No two stars on the same diagonal, however far apart.'],
+    name: 'Queen', one: 'queen', many: 'queens', sizes: [8, 9], defaultSize: 8, levels: ['Medium', 'Hard'],
+    rules: ['One queen in every row, column and region.', 'No two queens on the same diagonal, however far apart.'],
   },
   spin: {
-    name: 'Spin Class', piece: 'Fermion', sizes: [8, 10], defaultSize: 8, spin: true, levels: ['Easy', 'Medium', 'Hard'],
+    name: 'Spin Class', piece: 'Fermion', one: 'particle', many: 'particles', sizes: [8, 10], defaultSize: 8, spin: true, levels: ['Easy', 'Medium', 'Hard'],
     rules: [
       'Squares alternate spin up and spin down.',
-      'Every row, column and region gets one up star and one down star.',
-      'Two stars with the same spin can\'t touch. Opposite spins can.',
+      'Every row, column and region gets one spin-up and one spin-down particle.',
+      'Two particles with the same spin can\'t touch. Opposite spins can.',
     ],
   },
   pawns: {
-    name: 'Pawn Shop', piece: 'Pawns', sizes: [6, 7, 8], defaultSize: 7, levels: ['Easy', 'Medium', 'Hard'], ranks: true,
+    name: 'Pawns', one: 'pawn', many: 'pawns', sizes: [6, 7, 8], defaultSize: 7, levels: ['Easy', 'Medium', 'Hard'], ranks: true,
     rules: [
-      'One star in every row, column and region.',
+      'One pawn in every row, column and region.',
       'Pawns attack one square diagonally forward: white (plain rows) up, black (shaded rows) down.',
     ],
   },
@@ -256,7 +258,7 @@ function findSingle(L, st, mode) {
     if (st.done[u]) continue;
     const c = cands(L, st, u);
     if (c.length === 1) {
-      return { level: 1, place: c[0], focus: L.unitCells[u], text: `${cap(unitLabel(L, mode, u))} has one square left, so its star goes there.` };
+      return { level: 1, place: c[0], focus: L.unitCells[u], text: `${cap(unitLabel(L, mode, u))} has one square left, so its ${MODES[mode].one} goes there.` };
     }
   }
   return null;
@@ -273,7 +275,7 @@ function findShadow(L, st, mode) {
     for (let x = 0; x < L.cells; x++) if (hits[x] === c.length && st.alive[x]) out.push(x);
     if (out.length) {
       const these = out.length === 1 ? 'the red square' : 'the red squares';
-      return { level: 2, eliminate: out, focus: c, text: `Wherever the star in ${unitLabel(L, mode, u)} goes, it rules out ${these}.` };
+      return { level: 2, eliminate: out, focus: c, text: `Wherever the ${MODES[mode].one} in ${unitLabel(L, mode, u)} goes, it rules out ${these}.` };
     }
   }
   return null;
@@ -315,7 +317,7 @@ function findSqueeze(L, st, mode, sizes) {
               level: k === 2 ? 3 : 4,
               eliminate: out,
               focus: [...inS],
-              text: `${cap(sNames)} only have room inside ${tNames}. Their ${k} stars fill those ${k}, so the red squares are out.`,
+              text: `${cap(sNames)} only have room inside ${tNames}. Their ${k} ${MODES[mode].many} fill those ${k}, so the red squares are out.`,
             };
           }
         }
@@ -346,7 +348,7 @@ function findWhatIf(L, st, mode) {
         level: 5,
         eliminate: [x],
         focus: L.unitCells[b],
-        text: `Suppose a star went on the red square. Follow it through and ${unitLabel(L, mode, b)} ends up with no room (outlined). So that square is out.`,
+        text: `Suppose a ${MODES[mode].one} went on the red square. Follow it through and ${unitLabel(L, mode, b)} ends up with no room (outlined). So that square is out.`,
       };
     }
   }
