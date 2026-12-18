@@ -2,7 +2,7 @@ import { MODES, MODE_ORDER, LEVELS, generate, check, excludedBy, nextDeduction, 
 import { setupUpdates } from './sw-register.js';
 import { startTour } from './tour.js';
 
-const RELEASE = '1.4.0';
+const RELEASE = '1.4.1';
 const KEY = `mutually-exclusive:${new URL('./', document.baseURI).pathname}:`;
 const store = {
   get(k) { try { return localStorage.getItem(KEY + k); } catch { return null; } },
