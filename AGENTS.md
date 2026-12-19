@@ -74,6 +74,10 @@ HOST=192.168.1.42 npm start   # reachable from a phone on the same Wi-Fi
   `?p=<king|rook|knight|queen|pawns|spin>-<n>-<level>-<index>` that opens that exact puzzle
   (then the address is cleaned). "Share my stats" in the menu sends solved counts per mode
   plus a time histogram built from `play:` saves. Uses the share sheet, else the clipboard.
+- `docs/backup.js` (menu → Backup): packs every `localStorage` key under the prefix into a
+  text code (`MXB1z.` gzip+base64, or `MXB1.` plain) shown as a file or copied. Restoring
+  merges, never erases: solved beats unsolved per `play:` record, stats take the max (and at
+  least the number of solved records), then the page reloads with saving paused.
 - `docs/tour.js`: the first-run tour (six cards that outline real UI parts). Runs once when
   there are no saved prefs (that first visit also starts on Rook), and from the menu's
   "Show the tour". Done is stored as `toured`.

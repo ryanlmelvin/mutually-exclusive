@@ -1,8 +1,9 @@
 import { MODES, MODE_ORDER, LEVELS, generate, check, excludedBy, nextDeduction, hashSeed, spinOf, pawnOf } from './puzzle.js';
 import { setupUpdates } from './sw-register.js';
 import { startTour } from './tour.js';
+import { collect, encode, decode, merge } from './backup.js';
 
-const RELEASE = '1.5.1';
+const RELEASE = '1.6.0';
 const KEY = `mutually-exclusive:${new URL('./', document.baseURI).pathname}:`;
 const store = {
   get(k) { try { return localStorage.getItem(KEY + k); } catch { return null; } },
@@ -53,8 +54,9 @@ const saveStats = () => store.set('stats', JSON.stringify(stats));
 // The current game is saved whole (puzzle included, so it reopens instantly). Every puzzle
 // you've opened also keeps its own small progress record, so you can flip back to it.
 const progressKey = (mode, n, level, index) => `play:${statKey(mode, n, level)}:${index}`;
+let restoring = false; // after a restore, keep this page from overwriting what was merged in
 function saveGame() {
-  if (!game) return true;
+  if (!game || restoring) return true;
   syncTimer();
   const { mode, n } = game.puzzle;
   const { marks, elapsed, solved, hints, hintCount } = game;
@@ -703,8 +705,78 @@ function statsText() {
   return lines.join('\n');
 }
 
+// ---------- Backup ----------
+const backupStatus = (text) => { $('#backup-status').textContent = text; };
+async function backupCode() {
+  saveGame();
+  saveStats();
+  return encode(collect(KEY));
+}
+async function exportFile() {
+  try {
+    const code = await backupCode();
+    const name = `mutually-exclusive-backup-${new Date().toISOString().slice(0, 10)}.txt`;
+    const file = new File([code], name, { type: 'text/plain' });
+    // Phones get the share sheet (Save to Files, AirDrop); computers get a download.
+    if (matchMedia('(pointer: coarse)').matches && navigator.canShare?.({ files: [file] })) {
+      try { await navigator.share({ files: [file] }); backupStatus('Backup ready.'); } catch (err) { if (err.name !== 'AbortError') throw err; }
+      return;
+    }
+    const a = Object.assign(document.createElement('a'), { href: URL.createObjectURL(file), download: name });
+    document.body.append(a);
+    a.click();
+    a.remove();
+    setTimeout(() => URL.revokeObjectURL(a.href), 10000);
+    backupStatus(`Saved ${name}.`);
+  } catch {
+    backupStatus('Couldn\'t make the file. Try Copy backup code instead.');
+  }
+}
+async function exportCopy() {
+  const code = await backupCode();
+  try {
+    await navigator.clipboard.writeText(code);
+    backupStatus('Backup code copied. Paste it into the game on the other device.');
+  } catch {
+    // No clipboard access: show the code so it can be copied by hand.
+    $('#import-paste').hidden = false;
+    $('#import-code').value = code;
+    $('#import-code').select();
+    backupStatus('Copy the code above, then paste it into the game on the other device.');
+  }
+}
+async function restore(code) {
+  try {
+    const data = await decode(code);
+    restoring = true;
+    stopTimer();
+    const solved = merge(KEY, data);
+    backupStatus(`Restored${solved ? ` ${solved} solved puzzle${solved === 1 ? '' : 's'}` : ''}. Reloading…`);
+    setTimeout(() => location.reload(), 900);
+  } catch (err) {
+    restoring = false;
+    backupStatus(err?.message?.startsWith('That') || err?.message?.startsWith('This') ? err.message : 'That backup couldn\'t be read.');
+  }
+}
+$('#export-file-button').addEventListener('click', exportFile);
+$('#export-copy-button').addEventListener('click', exportCopy);
+$('#import-file-button').addEventListener('click', () => $('#import-file').click());
+$('#import-file').addEventListener('change', async (e) => {
+  const file = e.target.files?.[0];
+  e.target.value = '';
+  if (file) restore(await file.text());
+});
+$('#import-paste-button').addEventListener('click', () => {
+  $('#import-paste').hidden = false;
+  $('#import-code').value = '';
+  $('#import-code').focus();
+});
+$('#import-go-button').addEventListener('click', () => restore($('#import-code').value));
+
 // ---------- Menu ----------
 function renderMenu() {
+  backupStatus('');
+  $('#import-paste').hidden = true;
   $('#mode-rules').innerHTML = MODE_ORDER.map((m) => {
     const info = MODES[m];
     return `<h4>${info.name}${info.piece ? ` <span class="fine">(${info.piece})</span>` : ''}</h4><ul>${info.rules.map((r) => `<li>${r}</li>`).join('')}</ul>`;
