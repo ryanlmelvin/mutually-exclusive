@@ -1,11 +1,11 @@
 // Bump VERSION (and RELEASE in app.js) whenever a shipped file changes. Each release is
 // cached together; new workers wait for Update now or for old app tabs to close.
-const VERSION = '1.5.1';
+const VERSION = '1.6.0';
 const SCOPE = new URL('./', self.location.href).href;
 const CACHE_PREFIX = `mutually-exclusive:${SCOPE}:`;
 const CACHE_NAME = `${CACHE_PREFIX}${VERSION}`;
 const FILES = [
-  './', './index.html', './styles.css', './app.js', './puzzle.js', './worker.js', './sw-register.js', './tour.js',
+  './', './index.html', './styles.css', './app.js', './puzzle.js', './worker.js', './sw-register.js', './tour.js', './backup.js',
   './manifest.webmanifest', './icons/icon.svg', './icons/icon-192.png', './icons/icon-512.png',
   './icons/icon-maskable-512.png', './icons/apple-touch-icon.png',
 ];

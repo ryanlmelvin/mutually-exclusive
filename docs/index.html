@@ -105,6 +105,22 @@
       <h3>Solved</h3>
       <table id="stats-table" class="stats"></table>
       <button type="button" id="share-stats-button" class="chip" hidden>Share my stats</button>
+      <h3>Backup</h3>
+      <p class="fine">Move your progress to another device, or from the browser to the installed app. Restoring adds to what's already here; nothing gets erased.</p>
+      <div class="backup-row">
+        <button type="button" id="export-file-button" class="chip">Save backup file</button>
+        <button type="button" id="export-copy-button" class="chip">Copy backup code</button>
+      </div>
+      <div class="backup-row">
+        <button type="button" id="import-file-button" class="chip">Restore from file</button>
+        <button type="button" id="import-paste-button" class="chip">Paste a code</button>
+        <input type="file" id="import-file" accept=".txt,text/plain" hidden>
+      </div>
+      <div id="import-paste" class="backup-paste" hidden>
+        <textarea id="import-code" rows="3" placeholder="Paste your backup code here" aria-label="Backup code"></textarea>
+        <button type="button" id="import-go-button" class="chip chip-go">Restore</button>
+      </div>
+      <p id="backup-status" class="fine" role="status"></p>
       <h3>About</h3>
       <p>By <a href="https://ryanlmelvin.com">Ryan L. Melvin</a>.</p>
       <p class="fine">No fermions were harmed. Release <span id="release-id"></span>.</p>
