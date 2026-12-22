@@ -3,7 +3,7 @@ import { setupUpdates } from './sw-register.js';
 import { startTour } from './tour.js';
 import { collect, encode, decode, merge } from './backup.js';
 
-const RELEASE = '1.6.0';
+const RELEASE = '1.6.1';
 const KEY = `mutually-exclusive:${new URL('./', document.baseURI).pathname}:`;
 const store = {
   get(k) { try { return localStorage.getItem(KEY + k); } catch { return null; } },

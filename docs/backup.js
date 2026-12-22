@@ -114,13 +114,26 @@ export function merge(prefix, incoming) {
     stats[key].solved = Math.max(stats[key].solved || 0, count);
   }
   localStorage.setItem(`${prefix}stats`, JSON.stringify(stats));
-  // A saved current game that's behind its own puzzle's merged record is dropped, so the
-  // game reopens from the record.
+  // Reconcile the current full-game cache with the merged per-puzzle record before
+  // reopening. Otherwise openGame can prefer an older full game and save over the
+  // winning progress. Keep its puzzle and index so old saves without stats.cur
+  // still reopen the same puzzle.
   for (const k of Object.keys(collect(prefix))) {
     if (!k.startsWith('game:')) continue;
     const g = parse(localStorage.getItem(prefix + k));
     const play = parse(localStorage.getItem(`${prefix}play:${k.slice(5)}:${g?.index}`));
-    if (g && play?.solved && !g.solved) localStorage.removeItem(prefix + k);
+    if (g && play && typeof play.marks === 'string' && play.marks.length === g.marks?.length
+        && betterPlay(play, g) === play) {
+      const updated = {
+        ...g,
+        marks: [...play.marks].map(Number),
+        elapsed: play.elapsed || 0,
+        solved: !!play.solved,
+        hints: play.hints || [],
+        hintCount: play.hintCount ?? (play.hints || []).length,
+      };
+      localStorage.setItem(prefix + k, JSON.stringify(updated));
+    }
   }
   return solved;
 }
